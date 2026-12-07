@@ -87,7 +87,7 @@ const MATRIX_COLS = [
 ]
 
 const LEGEND = [
-  ['Passed', 'runs that finished, passed output verification, ran in a visible tab and did not overlap another job / runs'],
+  ['Passed', 'runs that finished, passed output verification, ran in a visible tab, did not overlap another job (the Problem column names it) and were not paused by the machine sleeping / runs'],
   ['Total ms', 'whole job time (conversion time). The summary shows the median run, picked by this column'],
   ['Encode wait ms', 'time spent waiting on the encoder queue plus the final flush; "pipelined" for Mediabunny Conversion jobs, where it can’t be separated'],
   ['× realtime', 'media duration ÷ job time (2 = twice as fast as playback)'],

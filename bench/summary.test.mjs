@@ -1,7 +1,7 @@
 // node --test bench/summary.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { exitCode, median, medianRow, runPassed, summarizeScenario } from './summary.mjs'
+import { exitCode, failureReason, median, medianRow, runPassed, summarizeScenario } from './summary.mjs'
 
 const row = (ms, over = {}) => ({ scenario: 's', status: 'done', verified: true, conversionMs: ms, ...over })
 
@@ -185,4 +185,16 @@ test('report: a browser that failed partway still gets its section and compariso
   assert.match(md, /\*\*Result: FAILED[^\n]*could not run[^\n]*· 2 browser\(s\)/)
   assert.match(md, /## Engines side by side[\s\S]*\| conv +\| +100 \| +300 \|[\s\S]*\| late +\| +50 \| +not run \|/)
   assert.match(md, /## Firefox \(Playwright build\) · Gecko engine \(stopped early: the page was lost 3 times\)[\s\S]*### Speed[\s\S]*### Scenarios with no passing run[\s\S]*the tab crashed/)
+})
+
+test('a run the machine slept through fails, and an overlap names the other job (2026-11-24 Windows)', () => {
+  const ok = { status: 'done', verified: true, conversionMs: 100 }
+  assert.equal(failureReason({ ...ok, suspendedMs: 1_780_000 }), 'the machine slept (or the runner stalled) for 1780 s during the job')
+  assert.equal(failureReason({ ...ok, overlappingJobs: 1, overlapWith: 'chrome · conv-mp4-mkv-copy #1 [worker] (12 s together)' }), 'overlapped 1 other job(s): chrome · conv-mp4-mkv-copy #1 [worker] (12 s together)')
+  assert.equal(failureReason({ ...ok, overlappingJobs: 1 }), 'overlapped 1 other job(s)') // older rows without names
+  assert.equal(failureReason({ ...ok, suspendedMs: null, overlappingJobs: 0 }), null)
+  // the slept run is left out of the median
+  const sum = summarizeScenario([{ ...ok, run: 1, conversionMs: 55_000 }, { ...ok, run: 2, conversionMs: 58_000 }, { ...ok, run: 3, conversionMs: 1_838_000, suspendedMs: 1_780_000 }])
+  assert.equal(sum.median.conversionMs, 55_000)
+  assert.equal(sum.failed, 1)
 })

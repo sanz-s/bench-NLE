@@ -93,6 +93,10 @@ export function flattenReport(r) {
     tabHiddenMs: round(r.visibility?.hiddenMs),
     sysWindowMs: round(r.system?.sampledMs),
     overlappingJobs: r.system?.overlap?.sessions?.length ?? null,
+    // which jobs: e.g. a leftover session from an earlier run, or an export in another browser
+    overlapWith: r.system?.overlap?.sessions?.length ? r.system.overlap.sessions.map((o) => `${o.label} (${((o.overlapMs ?? 0) / 1000).toFixed(1)} s together)`).join('; ') : null,
+    // set by bench/run.mjs: wall time the machine was asleep (or the runner stalled) during this job
+    suspendedMs: r.suspendedMs ?? null,
     verified: r.verify?.ok ?? null,
     verifyProblems: r.verify?.problems.join(' | ') ?? null,
     verifyDecoder: r.verify?.videoDecoder ?? null,

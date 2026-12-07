@@ -1273,6 +1273,8 @@ function activeJobs() {
       audioCodec: s.meta.audioCodec ?? null,
       mediaDuration: s.meta.mediaDuration ?? null,
       source: s.meta.source ?? 'editor',
+      rootPid: s.rootPid ?? null, // lets bench/run.mjs tell its own leftover sessions from another browser's job
+      claimed: !!s.claimed,
       startedAt: s.start,
       elapsedMs: Date.now() - s.start,
       progress: s.progress.at(-1)?.progress ?? 0,

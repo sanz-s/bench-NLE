@@ -2,7 +2,7 @@
  * Pure result-summary logic for bench/run.mjs (unit-tested in bench/summary.test.mjs):
  *  - the median row is the real median run, chosen ONLY from runs that finished (status 'done'), passed output
  *    verification, ran in a visible tab and didn't overlap another job
- *  - a run "fails" when it errored, was canceled, failed verification, ran hidden or overlapped another job
+ *  - a run "fails" when it errored, was canceled, failed verification, ran hidden, slept or overlapped another job
  *  - the process exit code is non-zero when any run failed (skipped scenarios are listed, not failures)
  */
 export const median = (xs) => {
@@ -30,7 +30,9 @@ export function failureReason(r) {
   if (r.status !== 'done') return `${r.status}${r.error ? `: ${r.error}` : ''}`
   if (r.verified !== true) return `verify failed${(r.verifyProblems ?? r.problems) ? `: ${r.verifyProblems ?? r.problems}` : ''}`
   if (r.tabHiddenMs > 0) return `tab hidden for ${Math.round(r.tabHiddenMs)} ms during the job`
-  if (r.overlappingJobs > 0) return `overlapped ${r.overlappingJobs} other job(s)`
+  // a sleeping laptop pauses the job: its time and load numbers are not a measurement
+  if (r.suspendedMs > 0) return `the machine slept (or the runner stalled) for ${Math.round(r.suspendedMs / 1000)} s during the job`
+  if (r.overlappingJobs > 0) return `overlapped ${r.overlappingJobs} other job(s)${r.overlapWith ? `: ${r.overlapWith}` : ''}`
   return null
 }
 

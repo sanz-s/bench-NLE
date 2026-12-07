@@ -66,6 +66,34 @@ const FULL_VERIFY = has('full-verify') || (MATRIX && !has('quick-verify'))
 const SERVER = val('server', 'http://127.0.0.1:5199')
 // a lost page (tab crash, navigation) is reopened this many times per browser before the browser counts as failed
 const MAX_PAGE_RECOVERIES = 2
+
+// Sleep / stall detection: a 1 s wall-clock heartbeat. When the laptop sleeps, the next tick comes late and the gap
+// shows how long; a run that spans such a gap is paused, not measured (seen 2026-11-24: one Firefox run took 30 min).
+const HEARTBEAT_MS = 1000
+const STALL_MS = 10_000 // gaps shorter than this are ordinary timer jitter
+const stalls = [] // { from, to } wall-clock ms
+let lastBeat = Date.now()
+setInterval(() => {
+  const now = Date.now()
+  if (now - lastBeat > STALL_MS) stalls.push({ from: lastBeat + HEARTBEAT_MS, to: now })
+  lastBeat = now
+}, HEARTBEAT_MS).unref()
+/** Wall time between from and to that fell in a heartbeat gap (the machine slept or this process stalled). */
+function suspendedBetween(from, to) {
+  // a gap still open (we are only now catching up) counts too
+  const open = Date.now() - lastBeat > STALL_MS ? [{ from: lastBeat + HEARTBEAT_MS, to: Date.now() }] : []
+  return [...stalls, ...open].reduce((sum, g) => sum + Math.max(0, Math.min(to, g.to) - Math.max(from, g.from)), 0)
+}
+
+/** pid still running on this machine? (EPERM: it exists but isn't ours) */
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
 // AAC encoder under test: auto (native when the browser has it) | native (WebCodecs) | wasm (@mediabunny/aac-encoder)
 const AAC = val('aac', 'auto')
 // the folder the user ran npm from (npm itself switches to the package root)
@@ -460,7 +488,41 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
     }
 
     const who = { browser: spec.key, engine: spec.engine }
+
+    /**
+     * Before each run, no job may be open on the bench-server: this runner runs one job at a time, so any open
+     * session is either a leftover (its page died without stopping it, which flags every run for up to 180 s as
+     * "overlapped": seen 2026-11-24 on Windows) or another program's job. A leftover of this browser, or of a
+     * browser that no longer runs, is stopped; for anything else we wait up to 60 s, then go on (and the run is
+     * flagged, naming it).
+     */
+    async function clearStaleSessions() {
+      if (!serverOk) return
+      const open = async () => {
+        try {
+          const m = await (await fetch(`${SERVER}/monitor`, { signal: AbortSignal.timeout(5000) })).json()
+          return (m.jobs ?? []).filter((j) => j.claimed !== false) // unclaimed = phantom: the server drops those itself
+        } catch {
+          return []
+        }
+      }
+      let jobs = await open()
+      for (const j of jobs) {
+        if (j.rootPid && (j.rootPid === browserPid || !pidAlive(j.rootPid))) {
+          blog(`stopping a session left open on the bench-server: "${j.label}" (${Math.round(j.elapsedMs / 1000)} s old, ${j.rootPid === browserPid ? 'this browser' : `browser pid ${j.rootPid} is gone`})`)
+          await fetch(`${SERVER}/sessions/${j.id}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(10000) }).catch(() => {})
+        }
+      }
+      jobs = (await open()).filter((j) => !(j.rootPid && (j.rootPid === browserPid || !pidAlive(j.rootPid))))
+      if (!jobs.length) return
+      blog(`another job is running on this machine: ${jobs.map((j) => `"${j.label}" (${j.source})`).join(', ')}. Waiting up to 60 s for it to finish`)
+      const until = Date.now() + 60_000
+      while (Date.now() < until && (await open()).some((j) => jobs.some((x) => x.id === j.id))) await new Promise((r) => setTimeout(r, 2000))
+      if ((await open()).some((j) => jobs.some((x) => x.id === j.id))) blog('it is still running: the next runs will be flagged as overlapping it')
+    }
+
     async function runOne(sc, runIndex) {
+      await clearStaleSessions()
       const assetId = await fixture(sc.fixture)
       if (sc.type === 'export') {
         const [w, h] = sc.projectSize ?? [1920, 1080]
@@ -478,6 +540,7 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
         await browser.startTracing(page, { path: path.join(OUT, 'traces', `${stamp}_${tag}_${sc.id}_${runIndex}.json`), categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'toplevel', 'v8', 'blink', 'gpu', 'media'] })
       }
       const label = `${tag} · ${sc.id} #${runIndex + 1}`
+      const wallFrom = Date.now()
       const report = await page.evaluate(
         async ([sc, assetId, label]) => {
           const b = window.__nleBench
@@ -495,6 +558,13 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
         report.cdp = { ...(job ? cdpDelta(gateSnaps['job-start'], gateSnaps['job-end']) : cdpDelta(before, after)), window: job ? 'job' : 'whole-run', wholeRunTaskMs: cdpDelta(before, after).mainTaskMs }
       }
       report.browser = { key: spec.key, name: spec.name, engine: spec.engine, version: info.version }
+      const slept = suspendedBetween(wallFrom, Date.now())
+      if (slept > 0) {
+        report.suspendedMs = slept
+        blog(`${sc.id}: the machine slept or this runner stalled for ${Math.round(slept / 1000)} s during the job; the run is not counted`)
+      }
+      const others = report.system?.overlap?.sessions ?? []
+      if (others.length) blog(`${sc.id}: ran at the same time as ${others.map((o) => `"${o.label}"`).join(', ')}; the run is not counted`)
       const row = await page.evaluate((r) => window.__nleBench.flatten(r), report)
       jobSession = null // the job stopped its own session
       return { report, row: { ...who, scenario: sc.id, run: runIndex + 1, ...row } }
