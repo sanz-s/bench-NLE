@@ -67,6 +67,14 @@ const SERVER = val('server', 'http://127.0.0.1:5199')
 // a lost page (tab crash, navigation) is reopened this many times per browser before the browser counts as failed
 const MAX_PAGE_RECOVERIES = 2
 
+// a mistyped --scenario id used to be dropped silently, so the run looked fine but tested less than asked
+// (seen 2026-12-09: "export-h264-worker-sw,export-h264-worker-hw" ran only export-h264-worker)
+const unknownScenarios = (ONLY ?? []).filter((id) => !SCENARIOS.some((s) => s.id === id))
+if (unknownScenarios.length) {
+  console.error(`[bench] unknown --scenario ${unknownScenarios.map((id) => `"${id}"`).join(', ')}. Available:\n  ${SCENARIOS.map((s) => s.id).join('\n  ')}`)
+  process.exit(2)
+}
+
 // Sleep / stall detection: a 1 s wall-clock heartbeat. When the laptop sleeps, the next tick comes late and the gap
 // shows how long; a run that spans such a gap is paused, not measured (seen 2026-11-24: one Firefox run took 30 min).
 const HEARTBEAT_MS = 1000
