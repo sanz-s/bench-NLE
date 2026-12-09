@@ -1,7 +1,7 @@
 // node --test bench/summary.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { exitCode, failureReason, median, medianRow, runPassed, summarizeScenario } from './summary.mjs'
+import { exitCode, failureReason, median, medianRow, runPassed, summarizeScenario, withoutHome } from './summary.mjs'
 
 const row = (ms, over = {}) => ({ scenario: 's', status: 'done', verified: true, conversionMs: ms, ...over })
 
@@ -197,4 +197,13 @@ test('a run the machine slept through fails, and an overlap names the other job 
   const sum = summarizeScenario([{ ...ok, run: 1, conversionMs: 55_000 }, { ...ok, run: 2, conversionMs: 58_000 }, { ...ok, run: 3, conversionMs: 1_838_000, suspendedMs: 1_780_000 }])
   assert.equal(sum.median.conversionMs, 55_000)
   assert.equal(sum.failed, 1)
+})
+
+test('reports never carry the home folder (user name): macOS, Linux, Windows and JSON-escaped Windows', () => {
+  assert.equal(withoutHome('Firefox: /Users/jdoe/Library/Caches/ms-playwright/firefox', '/Users/jdoe'), 'Firefox: ~/Library/Caches/ms-playwright/firefox')
+  assert.equal(withoutHome('/home/jdoe/.cache/a and /home/jdoe/b', '/home/jdoe'), '~/.cache/a and ~/b')
+  assert.equal(withoutHome('C:\\Users\\jdoe\\AppData', 'C:\\Users\\jdoe'), '~\\AppData')
+  const json = JSON.stringify({ exe: 'C:\\Users\\jdoe\\AppData\\firefox.exe' })
+  assert.ok(!withoutHome(json, 'C:\\Users\\jdoe').includes('jdoe'))
+  assert.equal(withoutHome('/opt/google/chrome/chrome', '/home/jdoe'), '/opt/google/chrome/chrome')
 })

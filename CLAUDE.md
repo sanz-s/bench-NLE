@@ -38,6 +38,7 @@ A browser-based non-linear video editor (NLE) whose purpose is **benchmarking Me
     - **Open sessions before each run** (`clearStaleSessions`): the runner runs one job at a time, so any claimed session open on the bench-server (`/monitor`, which lists `rootPid` and `claimed`) is a leftover or someone else's job. One of this browser, or of a browser pid that no longer runs, is stopped; for anything else the runner waits ≤ 60 s, then goes on. Overlapped runs name the other job in the Problem column (row `overlapWith`: label + seconds together). Seen 2026-11-24: 19 Windows Chrome runs in a row flagged for ~180 s (the orphan timeout), the other job unknown.
   - `--headless` runs every browser headless.
   - `--aac auto|native|wasm` picks the AAC encoder under test (default auto). Each row records `audioEncoderImpl`.
+  - **No user names in output files:** the report, JSON and CSV write every path under the home folder as `~` (`withoutHome` in `bench/summary.mjs`, also the JSON-escaped Windows form), because reports get shared.
   - The report's Setup table has a **Code** row (git commit, branch, uncommitted changes), so a laptop on an old checkout is obvious (the 2026-11-24 Linux report came from code older than its fixes).
   - **Results:** no console tables (they wrapped and misaligned). `bench/report-md.mjs` writes a padded Markdown report to the folder npm was run from (`INIT_CWD`): `bench-report-<mac|linux|win>-<time>.md`, or `matrix-report-…` for `--matrix`; `--report <file.md>` overrides. Setup, median-run speed and load tables, skipped/failed scenarios, every run, a column legend, and `bench-os` machine checks (passed in `BENCH_MACHINE_CHECKS`). Git-ignored. Raw JSON/CSV still go to `--out`.
   - `--warmup N` (default 1) adds unrecorded warm-up runs per scenario.
@@ -58,6 +59,9 @@ A browser-based non-linear video editor (NLE) whose purpose is **benchmarking Me
 - `npm run test:ui`: UI smoke tests through the real UI. `bench/ui-smoke.mjs` covers editing; `bench/effects-smoke.mjs` covers text, stickers, filters, transitions, copy/paste and effects exports. Screenshots go to `bench-results/ui-smoke/` and `bench-results/effects-smoke/`.
 - `node bench/showcase.mjs [--files a b c] [--export] [--no-sfx] [--test]`: opens headed Chrome on the running dev server (or starts one), imports 3 videos (or waits for you to), builds the all-tools showcase edit (`buildShowcase` in `harness.js`) and leaves the window open. It also imports the synthesized SFX kit from `bench/sfx/` (`node bench/make-sfx.mjs` regenerates it); any asset named `sfx-<name>.wav` is placed on A2+. Export only with `--export`.
 - `npx playwright install --with-deps` installs Playwright's Chromium, Firefox and WebKit (on Linux also their system libraries, via sudo apt). Chrome itself is the installed Google Chrome; without it Playwright's Chromium is used and the report says so.
+
+## Findings
+`FINDINGS.md` lists what the real-machine runs showed (F1–F18), each with its numbers, source report and status (Confirmed / Likely / Open). Add new findings there, with the report they came from, and keep `CLAUDE.md` for how the code behaves.
 
 ## Architecture (data flow)
 - `src/media/`: the Mediabunny-only layer, with no React. It runs in both the main thread and the worker.

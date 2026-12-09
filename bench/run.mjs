@@ -34,7 +34,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FIXTURES, SCENARIOS } from './scenarios.mjs'
-import { exitCode, summarizeScenario } from './summary.mjs'
+import { exitCode, summarizeScenario, withoutHome } from './summary.mjs'
 import { markdownReport } from './report-md.mjs'
 import { BROWSERS, INSTALL_CMD, browserAvailability, requestedBrowsers } from './browsers.mjs'
 
@@ -270,8 +270,8 @@ async function main() {
 
   rmSync(fixtureDir, { recursive: true, force: true })
   const base = path.join(OUT, `${MATRIX ? 'matrix' : 'run'}-${stamp}`)
-  writeFileSync(`${base}.json`, JSON.stringify({ createdAt: new Date().toISOString(), browsers: browsersRun, fixtures: fixtureFiles, headless: HEADLESS, serverOk, runs: RUNS, summary, reports: allReports }, null, 2))
-  writeFileSync(`${base}.csv`, csv(rows))
+  writeFileSync(`${base}.json`, withoutHome(JSON.stringify({ createdAt: new Date().toISOString(), browsers: browsersRun, fixtures: fixtureFiles, headless: HEADLESS, serverOk, runs: RUNS, summary, reports: allReports }, null, 2)))
+  writeFileSync(`${base}.csv`, withoutHome(csv(rows)))
   log(`wrote ${shortPath(base, root)}.json and .csv${TRACE ? ` (+ traces in ${shortPath(OUT, root)}/traces)` : ''}`)
 
   // the results go to a Markdown file, not a console table (wide tables wrap and misalign in a terminal)
@@ -309,7 +309,7 @@ async function main() {
   mkdirSync(path.dirname(reportFile), { recursive: true })
   writeFileSync(
     reportFile,
-    markdownReport({
+    withoutHome(markdownReport({
       title: `${MATRIX ? 'Format matrix' : 'Benchmark'} report: ${OS_LABEL}`,
       env,
       browsers: browsersRun,
@@ -319,7 +319,7 @@ async function main() {
       checks,
       command: `node bench/run.mjs ${argv.join(' ')}`.trim(),
       files: [`${base}.json`, `${base}.csv`].map((f) => shortPath(f, path.dirname(reportFile))),
-    }),
+    })),
   )
   log(`results written to ${reportFile}`)
   previewProc?.kill()

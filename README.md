@@ -40,7 +40,7 @@ One command per OS checks the machine, starts the bench-server, builds, runs eve
 ```bash
 npm run bench:mac                     # macOS   (add -- --power for watts via sudo powermetrics)
 npm run bench:linux                   # Linux   (headless automatically when there is no display; --power = sudo for RAPL)
-npm run bench:win                     # Windows (sampler written but not yet verified on Windows hardware)
+npm run bench:win                     # Windows (no --power: Windows exposes no CPU watts)
 npm run bench:mac -- --check          # machine checks only: browser, GPU source, power state, results file
 npm run bench:mac -- --scenario export-h264-worker --runs 5   # any bench/run.mjs flag passes through
 npm run bench:mac -- --browsers chrome  # just one browser
@@ -62,6 +62,7 @@ sudo npm run bench:server -- --powermetrics   # adds GPU/CPU power (W) + GPU fre
 ```
 The results are written to a Markdown report in the folder you ran the command from: `bench-report-<mac|linux|win>-<time>.md` (`matrix-report-…` for `--matrix`; `--report <file.md>` picks another path). The terminal only shows one line per run. The report has the setup (OS, CPU, RAM, browser, power and thermal state), the median run per scenario (speed, main thread, CPU/GPU), skipped and failed scenarios, every run, what each column means, and the machine checks when started through `bench:mac/linux/win`. These report files are git-ignored.
 Raw data goes to `bench-results/run-<timestamp>.json|csv`, with one row per run plus a median row per scenario. The median row is the real median run (by conversion time), picked only from runs that verified, ran in a visible tab and didn't overlap another job.
+What the runs on real Mac, Linux and Windows machines showed, with the numbers and the report each comes from, is in [FINDINGS.md](FINDINGS.md).
 Scenarios are defined in `bench/scenarios.mjs`. Real media files can go in `bench/fixtures/`, referenced as `fixture: 'file:<name>'`.
 
 ### What is measured
@@ -74,8 +75,8 @@ Scenarios are defined in `bench/scenarios.mjs`. Real media files can go in `benc
 | **Main-thread blocking**: long tasks, longest task, TBT, % blocked, LoAF blocking, rAF frame gaps | `PerformanceObserver` in the page |
 | Main-thread task / script / layout / style time | Playwright CDP `Performance.getMetrics` deltas |
 | System CPU, browser CPU per process type (gpu-process, renderer, utility…), browser RSS | `bench-server` (`os.cpus`, `ps` cputime deltas, filtered to the Playwright browser's PID tree) |
-| GPU utilisation (Device / Renderer / Tiler %) | `bench-server` via `ioreg` (macOS, no sudo) or `nvidia-smi` |
-| GPU/CPU power, GPU frequency | `bench-server --powermetrics` (sudo) |
+| GPU utilisation (whole GPU, and the browser's own share where the OS exposes it) | `bench-server`: `ioreg` (macOS, no sudo); Windows GPU Engine counters per process; Linux `nvidia-smi`, AMD sysfs, Intel RC6 residency, DRM fdinfo per process |
+| GPU/CPU power, GPU frequency | macOS `powermetrics`, Linux RAPL (both sudo: `bench:<os> -- --power`); NVIDIA `power.draw` |
 
 The Mediabunny `Conversion` engine pipelines decode and encode internally, so it reports total time only.
 Use the **Manual pipeline** engine in the Convert dialog (or the `pipe-*` scenarios) to split the stages.

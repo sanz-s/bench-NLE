@@ -5,6 +5,8 @@
  *  - a run "fails" when it errored, was canceled, failed verification, ran hidden, slept or overlapped another job
  *  - the process exit code is non-zero when any run failed (skipped scenarios are listed, not failures)
  */
+import { homedir } from 'node:os'
+
 export const median = (xs) => {
   const v = xs.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b)
   if (!v.length) return null
@@ -56,4 +58,15 @@ export function exitCode(rows, { failOnSkip = false, skipped = 0 } = {}) {
   if (rows.some((r) => !runPassed(r))) return 1
   if (failOnSkip && skipped > 0) return 1
   return 0
+}
+
+/**
+ * The report and raw files get shared, so they must not carry the user's name: every path under the home
+ * folder (browser binaries, the results file in a machine check …) is written as ~ instead. In JSON a Windows
+ * home is escaped (C:\\Users\\name), so that spelling is replaced too.
+ */
+export function withoutHome(text, home = homedir()) {
+  if (!home || home.length < 2) return text
+  const escaped = JSON.stringify(home).slice(1, -1)
+  return text.split(escaped).join('~').split(home).join('~')
 }
