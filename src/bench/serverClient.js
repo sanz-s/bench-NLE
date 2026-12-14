@@ -8,6 +8,7 @@ const BASE = '/bench-api'
 let rootPid = null
 let automated = false
 let batchId = null
+let batchComment = null
 /** Playwright passes the launched browser PID so the server only counts that process tree. */
 export function setServerRootPid(pid) {
   rootPid = pid
@@ -20,6 +21,10 @@ export function setAutomated(v) {
 /** Identifies one `bench/run.mjs` invocation so the dashboard groups all its runs together. */
 export function setBatchId(id) {
   batchId = id || null
+}
+/** Optional user note (`--comments`) attached to every job in this benchmark run. */
+export function setBatchComment(text) {
+  batchComment = text || null
 }
 
 /** One main-thread bucket (default 500 ms) streamed live to the dashboard. */
@@ -50,7 +55,7 @@ export async function startSession(label, meta) {
   // after 15 s (a "phantom") so it can't be counted as an overlapping job.
   const r = await call(
     '/sessions',
-    { method: 'POST', body: JSON.stringify({ label, rootPid, pagePort: Number(location.port) || null, source: automated ? 'playwright' : 'editor', ...(batchId ? { batchId } : {}), ...meta }) },
+    { method: 'POST', body: JSON.stringify({ label, rootPid, pagePort: Number(location.port) || null, source: automated ? 'playwright' : 'editor', ...(batchId ? { batchId } : {}), ...(batchComment ? { comment: batchComment } : {}), ...meta }) },
     15000,
   )
   return r?.id ?? null

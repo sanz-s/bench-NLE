@@ -874,7 +874,7 @@ function visibleRecords() {
   const auto = $('#auto').checked
   return records
     .filter((r) => (auto || r.source !== 'playwright') && (kindFilter === 'all' || r.meta.kind === kindFilter))
-    .filter((r) => !q || JSON.stringify([r.report.label, r.report.settings, r.report.runIn, r.meta.kind]).toLowerCase().includes(q))
+    .filter((r) => !q || JSON.stringify([r.report.label, r.report.settings, r.report.runIn, r.meta.kind, r.meta.comment]).toLowerCase().includes(q))
     .sort((a, b) => {
       const c = COLS.find((x) => x.key === sort.key)
       const va = c?.get ? c.get(a) : a.savedAt
@@ -918,6 +918,7 @@ function buildPlaywrightGroups(pwRows) {
     const latestAt = Math.max(...rows.map((r) => r.meta.startedAt || 0))
     const earliestAt = Math.min(...rows.map((r) => r.meta.startedAt || 0))
     const browsers = [...new Set(rows.map((r) => browserName(r.report, r.report.label)))]
+    const comment = rows.find((r) => r.meta?.comment)?.meta?.comment ?? null
     const okCount = rows.filter((r) => r.report.status === 'done' && r.report.verify?.ok).length
     const failCount = rows.filter((r) => r.report.status !== 'done').length
     const totalBytes = rows.reduce((a, r) => a + (r.report.output?.bytes || 0), 0)
@@ -928,7 +929,7 @@ function buildPlaywrightGroups(pwRows) {
     const longestAvg = avgOf(rows, (r) => r.report.mainThread?.longestTaskMs)
     const cpuAvg = avgOf(rows, (r) => r.report.system?.cpuSystemPct?.avg)
     const gpuAvg = avgOf(rows, (r) => r.report.system?.gpuDevicePct?.avg)
-    return { key, rows, latestAt, earliestAt, browsers, okCount, failCount, totalBytes, convAvg, encAvg, speedAvg, tbtAvg, longestAvg, cpuAvg, gpuAvg }
+    return { key, rows, latestAt, earliestAt, browsers, comment, okCount, failCount, totalBytes, convAvg, encAvg, speedAvg, tbtAvg, longestAvg, cpuAvg, gpuAvg }
   })
 }
 
@@ -980,7 +981,7 @@ function renderPlaywrightGroup(g) {
     <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="${esc(g.key)}" ${allPicked ? 'checked' : ''} aria-label="Select all runs in this group" /></label></td>
     <td>${fmtTime(g.latestAt)}</td>
     <td><span class="badge">Playwright</span></td>
-    <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>Playwright run <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
+    <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>${g.comment ? esc(g.comment) : 'Playwright run'} <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
     <td class="muted">${esc(g.browsers.join(', '))}</td>
     <td class="muted">combined</td>
     <td class="num">${fmtMs(g.convAvg)}</td>
@@ -1144,6 +1145,7 @@ async function openDetail(id) {
       <div class="stage-legend">${stageItems.map(([name, v, detail, c]) => `<span title="${esc(detail)}"><i class="swatch" style="background:var(${c})"></i>${name} <b class="mono">${fmtMs(v)}</b>${detail && detail.includes('+') ? ` <span class="muted">(${esc(detail)})</span>` : ''}</span>`).join('')}</div></div>` : ''}
     <div class="charts" id="detail-charts"></div>
     <dl class="kv">
+      ${rec.meta?.comment ? kv('Comments', esc(rec.meta.comment)) : ''}
       ${kv('Input', esc(r.input?.name))}
       ${kv('Output file', esc(r.output?.fileName))}
       ${kv('Container / codecs', `${esc(r.settings.container)} · ${esc(r.settings.videoCodec ?? '—')} / ${esc(r.settings.audioCodec ?? '—')}`)}
@@ -1250,7 +1252,7 @@ async function openGroupDetail(groupKey) {
 
   el.innerHTML = `
     <div class="detail-head">
-      <span class="title">Playwright run · ${fmtTime(g.earliestAt)}</span>
+      <span class="title">${g.comment ? esc(g.comment) : 'Playwright run'} · ${fmtTime(g.earliestAt)}</span>
       <span class="badge">${full.length} run${full.length === 1 ? '' : 's'}</span>
       <span class="badge">${esc(g.browsers.join(', '))}</span>
       <span class="badge ${g.okCount === full.length ? 'ok' : 'warn'}">${g.okCount}/${full.length} verified</span>

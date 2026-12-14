@@ -53,6 +53,7 @@ const COOLDOWN_S = Math.max(0, Number(val('cooldown', 3)))
 const IDLE_CPU_PCT = Number(val('idle-cpu', 25))
 const OUT = path.resolve(root, val('out', 'bench-results'))
 const ONLY = val('scenario', null)?.split(',')
+const COMMENT = val('comments', val('comment', null))
 const TRACE = has('trace')
 const HEADLESS = has('headless')
 // which browsers (bench/browsers.mjs): --browsers all (chrome, firefox, webkit: one per engine) is the default
@@ -270,7 +271,7 @@ async function main() {
 
   rmSync(fixtureDir, { recursive: true, force: true })
   const base = path.join(OUT, `${MATRIX ? 'matrix' : 'run'}-${stamp}`)
-  writeFileSync(`${base}.json`, withoutHome(JSON.stringify({ createdAt: new Date().toISOString(), browsers: browsersRun, fixtures: fixtureFiles, headless: HEADLESS, serverOk, runs: RUNS, summary, reports: allReports }, null, 2)))
+  writeFileSync(`${base}.json`, withoutHome(JSON.stringify({ createdAt: new Date().toISOString(), ...(COMMENT ? { comment: COMMENT } : {}), browsers: browsersRun, fixtures: fixtureFiles, headless: HEADLESS, serverOk, runs: RUNS, summary, reports: allReports }, null, 2)))
   writeFileSync(`${base}.csv`, withoutHome(csv(rows)))
   log(`wrote ${shortPath(base, root)}.json and .csv${TRACE ? ` (+ traces in ${shortPath(OUT, root)}/traces)` : ''}`)
 
@@ -281,6 +282,7 @@ async function main() {
   const cond = aggregateConditions(measuredReports.length ? measuredReports : allReports)
   const env = {
     Date: new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC',
+    ...(COMMENT ? { Comments: COMMENT } : {}),
     OS: `${OS_LABEL} ${os.release()} (${os.arch()})`,
     CPU: `${os.cpus()[0]?.model?.trim() ?? 'unknown'} × ${os.cpus().length} threads`,
     RAM: `${Math.round(os.totalmem() / 1073741824)} GB`,
@@ -424,10 +426,11 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
       const isolated = await p.evaluate(() => crossOriginIsolated)
       info.isolated = isolated
       if (!isolated) blog('WARNING: page is not cross-origin isolated; extension WASM will use slower threading')
-      await p.evaluate(([pid, batch]) => {
+      await p.evaluate(([pid, batch, comment]) => {
         window.__nleBench.setRootPid(pid)
         window.__nleBench.setBatchId(batch)
-      }, [browserPid, stamp])
+        window.__nleBench.setBatchComment(comment)
+      }, [browserPid, stamp, COMMENT])
       await p.evaluate((on) => (on ? localStorage.setItem('bench.fullVerify', '1') : localStorage.removeItem('bench.fullVerify')), FULL_VERIFY)
       await p.evaluate((m) => localStorage.setItem('bench.aacEncoder', m), AAC)
       if (first) {
