@@ -847,7 +847,8 @@ function setConn(ok) {
 // ---------------------------------------------------------------- results
 let records = []
 let kindFilter = 'all'
-let selected = [] // ids in selection order (compare colors follow this order)
+let selected = [] // individual record ids in selection order
+let selectedGroups = [] // Playwright group keys in selection order (for batch-to-batch compare)
 let openId = null
 let openGroupKey = null
 let hideSilent = false
@@ -972,9 +973,7 @@ function renderRow(r, extraCls = '') {
 
 function renderPlaywrightGroup(g) {
   const isOpen = openGroups.has(g.key)
-  const pwIds = g.rows.map((r) => r.id)
-  const picked = pwIds.filter((id) => selected.includes(id)).length
-  const allPicked = picked > 0 && picked === pwIds.length
+  const gi = selectedGroups.indexOf(g.key)
   const okHtml =
     g.okCount === g.rows.length
       ? `<span class="ok">✓ ${g.okCount}/${g.rows.length} ok</span>`
@@ -982,7 +981,7 @@ function renderPlaywrightGroup(g) {
         ? `<span class="bad">✗ ${g.okCount}/${g.rows.length} ok</span>`
         : `<span class="warn">⚠ ${g.okCount}/${g.rows.length} ok</span>`
   const header = `<tr class="group-row ${openGroupKey === g.key ? 'sel' : ''}" data-group="${esc(g.key)}" aria-expanded="${isOpen}" title="Click row for combined chart; click arrow to expand runs">
-    <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="${esc(g.key)}" ${allPicked ? 'checked' : ''} aria-label="Select all runs in this group" /></label></td>
+    <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="${esc(g.key)}" ${gi >= 0 ? 'checked' : ''} aria-label="Select Playwright run for compare" />${gi >= 0 && gi < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[gi]})">${gi + 1}</span>` : ''}</label></td>
     <td>${fmtTime(g.latestAt)}</td>
     <td><span class="badge">Playwright</span></td>
     <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>${g.comment ? esc(g.comment) : 'Playwright run'} <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
@@ -1024,17 +1023,13 @@ function renderTable() {
     })
     t.innerHTML = `<thead><tr>${COLS.map((col) => `<th class="${col.num ? 'num' : ''}" data-k="${col.key}" ${sort.key === col.key ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${col.label}</th>`).join('')}</tr></thead>
     <tbody>${items.map((it) => (it.kind === 'row' ? renderRow(it.r) : renderPlaywrightGroup(it.g))).join('')}</tbody>`
-    for (const g of pwGroups) {
-      const cb = t.querySelector(`input[data-pick-group="${CSS.escape(g.key)}"]`)
-      if (!cb) continue
-      const picked = g.rows.filter((r) => selected.includes(r.id)).length
-      cb.indeterminate = picked > 0 && picked < g.rows.length
-    }
+    selectedGroups = selectedGroups.filter((k) => currentGroups.has(k))
   }
-  $('#compare').disabled = selected.length < 2 || selected.length > 4
-  $('#compare').textContent = selected.length >= 2 ? `Compare ${selected.length}` : 'Compare'
-  $('#compare').title = selected.length > 4 ? 'Compare up to 4 results at a time' : 'Tick 2–4 results to compare'
-  $('#del').disabled = !selected.length && !openId && !openGroupKey
+  const cmpCount = selectedGroups.length || selected.length
+  $('#compare').disabled = cmpCount < 2 || cmpCount > 4
+  $('#compare').textContent = cmpCount >= 2 ? `Compare ${cmpCount}${selectedGroups.length ? ' runs' : ''}` : 'Compare'
+  $('#compare').title = cmpCount > 4 ? 'Compare up to 4 results or Playwright runs at a time' : 'Tick 2–4 results or Playwright runs to compare'
+  $('#del').disabled = !selected.length && !selectedGroups.length && !openId && !openGroupKey
 }
 
 async function loadRecords(selectNewest = false) {
@@ -1393,6 +1388,118 @@ async function openCompare() {
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+async function openCompareGroups(groupKeys) {
+  const groups = groupKeys.map((k) => currentGroups.get(k)).filter(Boolean).slice(0, 4)
+  if (groups.length < 2) return
+  openId = null
+  openGroupKey = null
+  renderTable()
+  const el = $('#detail')
+  el.hidden = false
+  el.innerHTML = `<div class="empty">Loading ${groups.length} Playwright runs for comparison…</div>`
+  const batches = await Promise.all(
+    groups.map(async (g) => {
+      const full = (await Promise.all(g.rows.map((r) => fetch(`/records/${encodeURIComponent(r.id)}`).then((x) => x.json())))).sort(
+        (a, b) => (a.meta.startedAt || 0) - (b.meta.startedAt || 0),
+      )
+      const tl = buildGroupTimeline(full, true)
+      const totalConvMs = full.reduce((a, r) => a + (r.report.derived?.conversionMs || 0), 0)
+      const peakFp = Math.max(...full.map((r) => r.report.system?.browserFootprintMB?.max ?? 0), 0)
+      const peakRss = Math.max(...full.map((r) => r.report.system?.browserRssMB?.max ?? 0), 0)
+      const avgOf = (fn) => {
+        const v = full.map(fn).filter((x) => x != null && isFinite(x))
+        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
+      }
+      // group repetitions by scenario label (stripping " #N"); exclude warmup #0 when measured runs exist
+      const bySc = new Map()
+      for (const r of full) {
+        const raw = r.report.label ?? ''
+        const m = /^(.*?)\s+#(-?\d+)$/.exec(raw)
+        const sc = m ? m[1] : raw
+        const idx = m ? Number(m[2]) : 1
+        if (!bySc.has(sc)) bySc.set(sc, [])
+        bySc.get(sc).push({ idx, ms: r.report.derived?.conversionMs })
+      }
+      const scMedians = new Map()
+      for (const [sc, list] of bySc) {
+        const measured = list.filter((x) => x.idx > 0 && x.ms != null)
+        const use = (measured.length ? measured : list.filter((x) => x.ms != null)).map((x) => x.ms).sort((a, b) => a - b)
+        if (use.length) scMedians.set(sc, use[Math.floor((use.length - 1) / 2)])
+      }
+      const title = g.comment ? `${g.comment} (${fmtTime(g.earliestAt)})` : `Playwright run · ${fmtTime(g.earliestAt)}`
+      return {
+        g,
+        full,
+        tl,
+        title,
+        totalConvMs,
+        peakMemGB: (peakFp || peakRss) ? (peakFp || peakRss) / 1024 : null,
+        browserCoresAvg: avgOf((r) => (r.report.system?.browserCpuPct?.avg ?? null) != null ? r.report.system.browserCpuPct.avg / 100 : null),
+        scMedians,
+      }
+    }),
+  )
+  const color = (i) => `var(${RUN_SLOTS[i]})`
+  const metrics = [
+    ['Avg conversion time', 'lower is better', (b) => b.g.convAvg, fmtMs],
+    ['Total encode time', 'sum of all jobs', (b) => b.totalConvMs, fmtMs],
+    ['Avg encode wait', 'lower is better', (b) => b.g.encAvg, fmtMs],
+    ['Avg speed (× real time)', 'higher is better', (b) => b.g.speedAvg, fmtX],
+    ['System CPU avg', 'whole machine', (b) => b.g.cpuAvg, (v) => fmtPct(v)],
+    ['Browser CPU avg', 'cores busy', (b) => b.browserCoresAvg, (v) => (v == null ? '—' : `${v.toFixed(2)} c`)],
+    ['GPU avg', 'whole GPU', (b) => b.g.gpuAvg, (v) => fmtPct(v)],
+    ['Peak browser memory', 'footprint / RSS', (b) => b.peakMemGB, (v) => (v == null ? '—' : `${v.toFixed(2)} GB`)],
+    ['Total output size', '', (b) => b.g.totalBytes, fmtBytes],
+  ]
+  const allScenarios = [...new Set(batches.flatMap((b) => [...b.scMedians.keys()]))]
+  const showDelta = batches.length === 2
+  const deltaCell = (a, b) => {
+    if (a == null || b == null || a <= 0) return '<td class="num muted">—</td>'
+    const pct = ((b - a) / a) * 100
+    const cls = Math.abs(pct) < 3 ? 'muted' : pct < 0 ? 'ok' : 'bad'
+    return `<td class="num ${cls}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</td>`
+  }
+
+  el.innerHTML = `
+    <div class="detail-head"><span class="title">Compare ${batches.length} Playwright runs</span><div class="spacer"></div><button type="button" class="btn" id="close-detail">Close</button></div>
+    <div class="run-key" style="padding-top:10px">${batches
+      .map((b, i) => `<span><span class="num-chip" style="background:${color(i)}">${i + 1}</span>${esc(b.title)} <span class="muted">(${b.full.length} jobs · ${esc(b.g.browsers.join(', '))})</span></span>`)
+      .join('')}</div>
+    <div class="compare-grid">${metrics
+      .map(([name, hint, get, fmt]) => {
+        const vals = batches.map(get)
+        const max = Math.max(...vals.filter((v) => v != null && isFinite(v)), 1e-9)
+        return `<div class="metric"><div class="name">${name}<small>${hint}</small></div>${vals
+          .map((v, i) => `<div class="hbar" title="${esc(batches[i].title)}: ${fmt(v)}"><span class="num-chip" style="background:${color(i)}">${i + 1}</span><div class="track"><div class="fill" style="width:${v == null ? 0 : (v / max) * 100}%;background:${color(i)}"></div></div><span class="val">${fmt(v)}</span></div>`)
+          .join('')}</div>`
+      })
+      .join('')}</div>
+    ${allScenarios.length ? `<div class="table-wrap" style="margin: 0 14px 14px; border: 1px solid var(--line); border-radius: 8px;"><table class="res"><thead><tr><th>Scenario (median conversion)</th>${batches.map((_, i) => `<th class="num"><span class="num-chip" style="background:${color(i)}">${i + 1}</span></th>`).join('')}${showDelta ? '<th class="num">Δ (2 vs 1)</th>' : ''}</tr></thead><tbody>${allScenarios
+      .map((sc) => {
+        const vs = batches.map((b) => b.scMedians.get(sc) ?? null)
+        return `<tr><td>${esc(sc)}</td>${vs.map((v) => `<td class="num">${fmtMs(v)}</td>`).join('')}${showDelta ? deltaCell(vs[0], vs[1]) : ''}</tr>`
+      })
+      .join('')}</tbody></table></div>` : ''}
+    <div class="charts" id="cmp-charts">${zoomBarHTML()}
+      <div class="chart"><div class="chart-head"><span class="chart-title">GPU over active time (silent gaps hidden)</span><span class="legend">${batches.map((_, i) => `<span><i class="swatch" style="background:${color(i)}"></i>${i + 1}</span>`).join('')}</span></div><canvas data-c="gpu"></canvas></div>
+      <div class="chart"><div class="chart-head"><span class="chart-title">System CPU over active time (silent gaps hidden)</span><span class="legend">${batches.map((_, i) => `<span><i class="swatch" style="background:${color(i)}"></i>${i + 1}</span>`).join('')}</span></div><canvas data-c="cpu"></canvas></div>
+    </div>`
+  $('#close-detail').onclick = () => (el.hidden = true)
+  const tMax = Math.max(...batches.map((b) => b.tl.chartSpanMs), 1000)
+  const zr = $('#cmp-charts')
+  const z = zoomGroup(zr)
+  bindZoomBar(zr, z)
+  bindChartMaximize(zr)
+  for (const key of ['gpu', 'cpu']) {
+    const cv = $(`#cmp-charts canvas[data-c="${key}"]`)
+    attachZoom(cv, z)
+    attachHover(cv, (v) => (v == null ? '—' : `${v.toFixed(0)}%`))
+    drawChart(cv, { tMax, yMax: 100, unit: '%', series: batches.map((b, i) => ({ name: `${i + 1}`, color: css(RUN_SLOTS[i]), points: b.tl.samples.map((s) => ({ t: s.t, v: s[key] })) })) })
+  }
+  redrawGroup(z)
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 // ---------------------------------------------------------------- downloads
 function download(text, name, type) {
   const url = URL.createObjectURL(new Blob([text], { type }))
@@ -1457,32 +1564,39 @@ $('#table').addEventListener('click', (e) => {
 $('#table').addEventListener('change', (e) => {
   const gKey = e.target.dataset?.pickGroup
   if (gKey) {
-    const g = currentGroups.get(gKey)
-    if (!g) return
-    const pwIds = g.rows.map((r) => r.id)
-    selected = e.target.checked ? [...new Set([...selected, ...pwIds])] : selected.filter((id) => !pwIds.includes(id))
+    selected = []
+    selectedGroups = e.target.checked ? [...selectedGroups, gKey] : selectedGroups.filter((k) => k !== gKey)
     return renderTable()
   }
   const id = e.target.dataset?.pick
   if (!id) return
+  selectedGroups = []
   selected = e.target.checked ? [...selected, id] : selected.filter((x) => x !== id)
   renderTable()
 })
-$('#compare').addEventListener('click', openCompare)
+function selectedRecordIds() {
+  if (selectedGroups.length) return [...new Set(selectedGroups.flatMap((k) => currentGroups.get(k)?.rows.map((r) => r.id) ?? []))]
+  return selected
+}
+$('#compare').addEventListener('click', () => (selectedGroups.length >= 2 ? openCompareGroups(selectedGroups) : openCompare()))
 $('#dl-json').addEventListener('click', async () => {
-  const ids = (selected.length ? selected : visibleRecords().map((r) => r.id))
+  const picked = selectedRecordIds()
+  const ids = picked.length ? picked : visibleRecords().map((r) => r.id)
   const full = await Promise.all(ids.map((id) => fetch(`/records/${encodeURIComponent(id)}`).then((r) => r.json())))
   download(JSON.stringify(full, null, 2), `exports-${stamp()}.json`, 'application/json')
 })
 $('#dl-csv').addEventListener('click', () => {
-  const rows = (selected.length ? records.filter((r) => selected.includes(r.id)) : visibleRecords()).map(flat)
+  const picked = selectedRecordIds()
+  const rows = (picked.length ? records.filter((r) => picked.includes(r.id)) : visibleRecords()).map(flat)
   download(toCSV(rows), `exports-${stamp()}.csv`, 'text/csv')
 })
 $('#del').addEventListener('click', async () => {
-  const ids = selected.length ? selected : openId ? [openId] : openGroupKey ? (currentGroups.get(openGroupKey)?.rows.map((r) => r.id) ?? []) : []
+  const picked = selectedRecordIds()
+  const ids = picked.length ? picked : openId ? [openId] : openGroupKey ? (currentGroups.get(openGroupKey)?.rows.map((r) => r.id) ?? []) : []
   if (!ids.length || !confirm(`Delete ${ids.length} result${ids.length > 1 ? 's' : ''}? This can't be undone.`)) return
   await Promise.all(ids.map((id) => fetch(`/records/${encodeURIComponent(id)}`, { method: 'DELETE' })))
   selected = []
+  selectedGroups = []
   if (ids.includes(openId) || openGroupKey) {
     openId = null
     openGroupKey = null
