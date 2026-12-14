@@ -331,6 +331,27 @@ function drawChart(cv, opts) {
       ctx.fillRect(sx0, T, sw, ph)
     }
   }
+  // vertical separating lines between conv / pipe / export sections
+  if (opts.catMarkers?.length) {
+    ctx.save()
+    ctx.font = '600 10px ui-monospace, Menlo, monospace'
+    ctx.textBaseline = 'top'
+    ctx.textAlign = 'left'
+    for (const m of opts.catMarkers) {
+      if (m.t < t0 || m.t > t1) continue
+      const lx = Math.round(x(m.t)) + 0.5
+      if (m.line) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)'
+        ctx.lineWidth = 1
+        ctx.setLineDash([4, 3])
+        ctx.beginPath(); ctx.moveTo(lx, T); ctx.lineTo(lx, T + ph); ctx.stroke()
+        ctx.setLineDash([])
+      }
+      ctx.fillStyle = 'rgba(241, 241, 244, 0.65)'
+      ctx.fillText(m.label, Math.min(w - R - 38, lx + 4), T + 2)
+    }
+    ctx.restore()
+  }
   for (const s0 of opts.series) {
     const s = { ...s0, points: inWindow(s0.points, t0 - (s0.barWidthMs ?? 0), t1 + (s0.barWidthMs ?? 0)) }
     ctx.fillStyle = s.color
@@ -755,14 +776,15 @@ function renderSeriesCharts(root, series, tMax, labels = {}) {
   const pt = (key, scale = 1) => S.map((s) => ({ t: s.t, v: s[key] == null ? null : s[key] * scale }))
   const cv = (k) => root.querySelector(`canvas[data-c="${k}"]`)
   const segs = labels.segments ?? null
+  const catMarkers = labels.catMarkers ?? null
   const timeMap = labels.timeMap ?? null
-  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', segments: segs, timeMap, series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
-  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', segments: segs, timeMap, series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
-  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', segments: segs, timeMap, series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
+  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', segments: segs, catMarkers, timeMap, series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
+  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', segments: segs, catMarkers, timeMap, series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
+  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', segments: segs, catMarkers, timeMap, series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
   // Real footprint when the server measured it (phys_footprint / PSS / private bytes); RSS (over-counts shared memory) otherwise.
   const hasFp = S.some((s) => s.footprintMB != null)
   root.querySelector('[data-l="mem"]').textContent = hasFp ? 'browser processes, real footprint' : 'all browser processes (RSS, over-counts shared memory)'
-  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', segments: segs, timeMap, series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
+  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', segments: segs, catMarkers, timeMap, series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
   redrawGroup(zoomGroup(root)) // range label (charts are already drawn)
 }
 
@@ -1230,7 +1252,7 @@ function buildGroupTimeline(full, compact) {
     if (!compact && prevSegEnd != null && off - prevSegEnd >= 500) {
       segments.push({ start: prevSegEnd, end: off, wallStart: prevSegEnd, label: `Sleep / cooldown (${fmtMs(off - prevSegEnd)})`, isGap: true })
     }
-    segments.push({ start: off, end: segEnd, wallStart: wallOff, label: rec.report.label, id: rec.id })
+    segments.push({ start: off, end: segEnd, wallStart: wallOff, label: rec.report.label, id: rec.id, cat: scenarioCategory(rec.report.label, rec) })
     prevSegEnd = segEnd
     // insert a null break between jobs so lines don't bridge across gaps or adjacent runs
     if (lastT != null && sList.length && (compact || off + sList[0].t - lastT > 1500)) {
@@ -1257,7 +1279,15 @@ function buildGroupTimeline(full, compact) {
         return last ? last.wallStart + (last.end - last.start) : plotT
       }
     : null
-  return { samples, mainThread, segments, chartSpanMs, timeMap }
+  // vertical category separating lines wherever conv / pipe / export transitions
+  const catMarkers = []
+  let prevCat = null
+  for (const seg of segments) {
+    if (seg.isGap || !seg.cat || seg.cat === prevCat) continue
+    catMarkers.push({ t: seg.start, cat: seg.cat, label: seg.cat.toUpperCase(), line: prevCat !== null })
+    prevCat = seg.cat
+  }
+  return { samples, mainThread, segments, catMarkers, chartSpanMs, timeMap }
 }
 
 async function openGroupDetail(groupKey) {
@@ -1351,7 +1381,7 @@ async function openGroupDetail(groupKey) {
       root._zoom.t1 = null
       root._zoom.tMax = tl.chartSpanMs
     }
-    renderSeriesCharts(root, { samples: tl.samples, mainThread: tl.mainThread }, tl.chartSpanMs, { gpuSource: gpuSrc, browser: browserLbl, segments: tl.segments, timeMap: tl.timeMap })
+    renderSeriesCharts(root, { samples: tl.samples, mainThread: tl.mainThread }, tl.chartSpanMs, { gpuSource: gpuSrc, browser: browserLbl, segments: tl.segments, catMarkers: tl.catMarkers, timeMap: tl.timeMap })
   }
   $('#hide-silent').onchange = (e) => {
     hideSilent = e.target.checked
@@ -1541,11 +1571,12 @@ async function openCompareGroups(groupKeys) {
   const z = zoomGroup(zr)
   bindZoomBar(zr, z)
   bindChartMaximize(zr)
+  const cmpMarkers = batches.find((b) => b.tl.catMarkers.length > 1)?.tl.catMarkers ?? batches[0]?.tl.catMarkers ?? null
   for (const key of ['gpu', 'cpu']) {
     const cv = $(`#cmp-charts canvas[data-c="${key}"]`)
     attachZoom(cv, z)
     attachHover(cv, (v) => (v == null ? '—' : `${v.toFixed(0)}%`))
-    drawChart(cv, { tMax, yMax: 100, unit: '%', series: batches.map((b, i) => ({ name: `${i + 1}`, color: css(RUN_SLOTS[i]), points: b.tl.samples.map((s) => ({ t: s.t, v: s[key] })) })) })
+    drawChart(cv, { tMax, yMax: 100, unit: '%', catMarkers: cmpMarkers, series: batches.map((b, i) => ({ name: `${i + 1}`, color: css(RUN_SLOTS[i]), points: b.tl.samples.map((s) => ({ t: s.t, v: s[key] })) })) })
   }
   redrawGroup(z)
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
