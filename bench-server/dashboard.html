@@ -64,6 +64,9 @@
   .badge { display: inline-block; padding: 0 7px; border-radius: 4px; font-family: var(--mono); font-size: 12px; line-height: 21px; background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); }
   .badge.kind-export { color: #a9c1ff; border-color: rgba(57, 135, 229, 0.4); }
   .badge.kind-convert { color: #7fd8b2; border-color: rgba(25, 158, 112, 0.45); }
+  .ico { width: 15px; height: 15px; vertical-align: -2.5px; display: inline-block; flex: none; }
+  .ico-group { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+  .ico-chip { display: inline-flex; align-items: center; gap: 4px; }
   .ok { color: #59d659; }
   .bad { color: #ff8a8a; }
   .warn { color: var(--warning); }
@@ -698,6 +701,48 @@ function browserName(report, label = '') {
   return /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari / WebKit' : 'Browser'
 }
 
+/** Detect OS key ('darwin' | 'linux' | 'win32' | null) from record conditions, UA, or server health. */
+function osKeyOf(report) {
+  const p = report?.system?.conditions?.platform
+  if (p) return p
+  const ua = report?.env?.userAgent ?? ''
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'darwin'
+  if (/Windows/i.test(ua)) return 'win32'
+  if (/Linux/i.test(ua)) return 'linux'
+  return health?.platform ?? null
+}
+
+function osIcon(platform, withLabel = false) {
+  const map = {
+    darwin: ['macOS', '<svg class="ico" viewBox="0 0 24 24" aria-label="macOS"><path fill="#e5e7eb" d="M18.7 19.5c-.8 1.2-1.7 2.4-3 2.4-1.3 0-1.7-.8-3.2-.8s-2 .8-3.2.8c-1.3 0-2.3-1.3-3.1-2.5-1.7-2.5-3-7-1.2-10.1.9-1.5 2.4-2.5 4.1-2.5 1.3 0 2.5.9 3.2.9.8 0 2.2-1.1 3.7-.9.6 0 2.4.3 3.6 1.9-.1.1-2.1 1.2-2.1 3.7 0 2.9 2.6 3.9 2.6 3.9 0 .1-.4 1.4-1.6 3.2zM15.4 5.2c.7-.8 1.1-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.5 2.9-1.3z"/></svg>'],
+    win32: ['Windows', '<svg class="ico" viewBox="0 0 24 24" aria-label="Windows"><path fill="#38bdf8" d="M3 5.4l7.8-1.1v7.3H3V5.4zm8.8-1.2L21 3v8.6h-9.2V4.2zM3 12.6h7.8v7.3L3 18.8v-6.2zm8.8 0H21V21l-9.2-1.2v-7.2z"/></svg>'],
+    linux: ['Linux', '<svg class="ico" viewBox="0 0 24 24" aria-label="Linux"><circle cx="12" cy="12" r="9.5" fill="#2b2d36" stroke="#f5a623" stroke-width="1.6"/><path fill="#f5a623" d="M12 6.2c2.1 0 3.3 1.7 3.3 4.2 0 1.3.7 2.3 1.2 3.5.4 1-.2 2.2-1.3 2.4-.7.1-1.3-.2-1.8-.2h-2.8c-.5 0-1.1.3-1.8.2-1.1-.2-1.7-1.4-1.3-2.4.5-1.2 1.2-2.2 1.2-3.5 0-2.5 1.2-4.2 3.3-4.2z"/><circle cx="10.8" cy="9.7" r=".9" fill="#0f1012"/><circle cx="13.2" cy="9.7" r=".9" fill="#0f1012"/></svg>'],
+  }
+  const hit = map[platform]
+  if (!hit) return ''
+  return `<span class="ico-chip" title="${hit[0]}">${hit[1]}${withLabel ? `<span>${hit[0]}</span>` : ''}</span>`
+}
+
+function browserIcon(name, withLabel = false) {
+  const n = String(name ?? '')
+  let svg = ''
+  if (/firefox/i.test(n)) {
+    svg = '<svg class="ico" viewBox="0 0 24 24" aria-label="Firefox"><circle cx="12" cy="12" r="9.5" fill="#ff7139"/><path fill="#ffb800" d="M14.5 5.2c3.2 1.1 5.2 4.3 4.7 7.8-.6 3.7-3.9 6.3-7.6 5.9-3-.3-5.3-2.7-5.7-5.6 1.2 1.5 3.1 2.2 5 1.8 2-.4 3.5-2.1 3.5-4.2 0-1.5-.8-2.9-2-3.7 1-.4 1.5-1.1 2.1-2z"/><circle cx="12.2" cy="12.2" r="3" fill="#4f46e5"/></svg>'
+  } else if (/webkit|safari/i.test(n)) {
+    svg = '<svg class="ico" viewBox="0 0 24 24" aria-label="WebKit / Safari"><circle cx="12" cy="12" r="9.5" fill="#0ea5e9"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="#bae6fd" stroke-width="1" stroke-dasharray="1.5 2.2"/><polygon points="12,12 16.5,7.5 13.4,13.4" fill="#ef4444"/><polygon points="12,12 7.5,16.5 10.6,10.6" fill="#f8fafc"/></svg>'
+  } else if (/edge/i.test(n)) {
+    svg = '<svg class="ico" viewBox="0 0 24 24" aria-label="Edge"><circle cx="12" cy="12" r="9.5" fill="#0284c7"/><path fill="#2dd4bf" d="M5 10.5c1-4 4.8-6.5 9-5.8 3.2.5 5.6 3.1 5.9 6.2-1.8-1.4-4.2-2-6.7-1.4-2.7.6-4.7 2.8-5.1 5.5C6.2 14.3 4.6 12.6 5 10.5z"/><circle cx="12.2" cy="13.5" r="3.2" fill="#0f172a"/></svg>'
+  } else if (/chrome|chromium/i.test(n)) {
+    const c1 = /chromium/i.test(n) ? '#60a5fa' : '#ea4335'
+    const c2 = /chromium/i.test(n) ? '#3b82f6' : '#fbbc05'
+    const c3 = /chromium/i.test(n) ? '#93c5fd' : '#34a853'
+    svg = `<svg class="ico" viewBox="0 0 24 24" aria-label="${esc(n)}"><path fill="${c1}" d="M12 2.5A9.5 9.5 0 0 1 20.6 8H12a4 4 0 0 0-3.5 2L4.2 5.2A9.5 9.5 0 0 1 12 2.5z"/><path fill="${c2}" d="M20.6 8A9.5 9.5 0 0 1 12.4 21.5L16 14a4 4 0 0 0-.5-6h5.1z"/><path fill="${c3}" d="M12.4 21.5A9.5 9.5 0 0 1 4.2 5.2L8.5 10a4 4 0 0 0 7.5 4l-3.6 7.5z"/><circle cx="12" cy="12" r="4.2" fill="#fff"/><circle cx="12" cy="12" r="3.2" fill="#4285f4"/></svg>`
+  } else {
+    svg = '<svg class="ico" viewBox="0 0 24 24" aria-label="Browser"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#a0a3ad" stroke-width="1.8"/></svg>'
+  }
+  return `<span class="ico-chip" title="${esc(n)}">${svg}${withLabel ? `<span>${esc(n)}</span>` : ''}</span>`
+}
+
 let maximizedChart = null
 function toggleMaximizeChart(chartEl) {
   const backdrop = $('#chart-backdrop')
@@ -951,6 +996,7 @@ function buildPlaywrightGroups(pwRows) {
     const latestAt = Math.max(...rows.map((r) => r.meta.startedAt || 0))
     const earliestAt = Math.min(...rows.map((r) => r.meta.startedAt || 0))
     const browsers = [...new Set(rows.map((r) => browserName(r.report, r.report.label)))]
+    const osKey = rows.map((r) => osKeyOf(r.report)).find(Boolean) ?? null
     const comment = rows.find((r) => r.meta?.comment)?.meta?.comment ?? null
     const okCount = rows.filter((r) => r.report.status === 'done' && r.report.verify?.ok).length
     const failCount = rows.filter((r) => r.report.status !== 'done').length
@@ -962,7 +1008,7 @@ function buildPlaywrightGroups(pwRows) {
     const longestAvg = avgOf(rows, (r) => r.report.mainThread?.longestTaskMs)
     const cpuAvg = avgOf(rows, (r) => r.report.system?.cpuSystemPct?.avg)
     const gpuAvg = avgOf(rows, (r) => r.report.system?.gpuDevicePct?.avg)
-    return { key, rows, latestAt, earliestAt, browsers, comment, okCount, failCount, totalBytes, convAvg, encAvg, speedAvg, tbtAvg, longestAvg, cpuAvg, gpuAvg }
+    return { key, rows, latestAt, earliestAt, browsers, osKey, comment, okCount, failCount, totalBytes, convAvg, encAvg, speedAvg, tbtAvg, longestAvg, cpuAvg, gpuAvg }
   })
 }
 
@@ -995,7 +1041,12 @@ function renderRow(r, extraCls = '') {
       return `<td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick="${r.id}" ${si >= 0 ? 'checked' : ''} aria-label="Select for compare" />${si >= 0 && si < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[si]})">${si + 1}</span>` : ''}</label></td>`
     }
     const val = c.fmt(c.get(r))
-    return `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${isChild && c.key === 'job' ? `<span class="child-branch">↳</span>${val}` : val}</td>`
+    if (c.key === 'job') {
+      const bIco = browserIcon(browserName(r.report, r.report.label))
+      const oIco = isChild ? '' : osIcon(osKeyOf(r.report))
+      return `<td class="${c.cls ?? ''}"><span class="ico-group">${isChild ? '<span class="child-branch">↳</span>' : ''}${oIco}${bIco}<span>${val}</span></span></td>`
+    }
+    return `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${val}</td>`
   }).join('')}</tr>`
 }
 
@@ -1012,8 +1063,8 @@ function renderPlaywrightGroup(g) {
     <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="${esc(g.key)}" ${gi >= 0 ? 'checked' : ''} aria-label="Select Playwright run for compare" />${gi >= 0 && gi < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[gi]})">${gi + 1}</span>` : ''}</label></td>
     <td>${fmtTime(g.latestAt)}</td>
     <td><span class="badge">Playwright</span></td>
-    <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>${g.comment ? esc(g.comment) : 'Playwright run'} <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
-    <td class="muted">${esc(g.browsers.join(', '))}</td>
+    <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>${osIcon(g.osKey)} ${g.comment ? esc(g.comment) : 'Playwright run'} <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
+    <td class="muted"><span class="ico-group">${g.browsers.map((b) => browserIcon(b, true)).join('')}</span></td>
     <td class="muted">combined</td>
     <td class="num">${fmtMs(g.convAvg)}</td>
     <td class="num">${fmtMs(g.encAvg)}</td>
@@ -1149,7 +1200,7 @@ async function openDetail(id) {
   const dur = (rec.meta.endedAt ?? 0) - rec.meta.startedAt
   el.innerHTML = `
     <div class="detail-head">
-      <span class="title">${esc(r.label)}</span>
+      <span class="title"><span class="ico-group">${osIcon(osKeyOf(r))}${browserIcon(browserName(r, r.label))}<span>${esc(r.label)}</span></span></span>
       <span class="badge kind-${rec.meta.kind}">${rec.meta.kind === 'convert' ? 'Convert' : 'Timeline export'}</span>
       <span class="badge">${r.engine}</span><span class="badge">${r.runIn}</span>
       <span class="muted small">${fmtTime(rec.meta.startedAt)}</span>
@@ -1319,9 +1370,9 @@ async function openGroupDetail(groupKey) {
 
   el.innerHTML = `
     <div class="detail-head">
-      <span class="title">${g.comment ? esc(g.comment) : 'Playwright run'} · ${fmtTime(g.earliestAt)}</span>
+      <span class="title"><span class="ico-group">${osIcon(g.osKey)}<span>${g.comment ? esc(g.comment) : 'Playwright run'} · ${fmtTime(g.earliestAt)}</span></span></span>
       <span class="badge">${full.length} run${full.length === 1 ? '' : 's'}</span>
-      <span class="badge">${esc(g.browsers.join(', '))}</span>
+      <span class="badge"><span class="ico-group">${g.browsers.map((b) => browserIcon(b, true)).join('')}</span></span>
       <span class="badge ${g.okCount === full.length ? 'ok' : 'warn'}">${g.okCount}/${full.length} verified</span>
       <div class="spacer"></div>
       <label class="check"><input type="checkbox" id="hide-silent" ${hideSilent ? 'checked' : ''} /> Hide silent gaps</label>
@@ -1549,7 +1600,7 @@ async function openCompareGroups(groupKeys) {
   el.innerHTML = `
     <div class="detail-head"><span class="title">Compare ${batches.length} Playwright runs</span><div class="spacer"></div><button type="button" class="btn" id="close-detail">Close</button></div>
     <div class="run-key" style="padding-top:10px">${batches
-      .map((b, i) => `<span><span class="num-chip" style="background:${color(i)}">${i + 1}</span>${esc(b.title)} <span class="muted">(${b.full.length} jobs · ${esc(b.g.browsers.join(', '))})</span></span>`)
+      .map((b, i) => `<span><span class="num-chip" style="background:${color(i)}">${i + 1}</span>${osIcon(b.g.osKey)} ${esc(b.title)} <span class="muted">(${b.full.length} jobs · <span class="ico-group">${b.g.browsers.map((br) => browserIcon(br, true)).join('')}</span>)</span></span>`)
       .join('')}</div>
     <div class="compare-grid">${metrics
       .map(([name, hint, get, fmt]) => {
@@ -1698,7 +1749,7 @@ window.addEventListener('resize', () => {
 ;(async () => {
   try {
     health = await (await fetch('/health')).json()
-    $('#env').textContent = `${health.cpuModel} · ${health.cores} cores · ${health.totalMemGB.toFixed(0)} GB · GPU via ${health.gpuSource ?? 'n/a'}${health.powermetrics ? ' · power via powermetrics' : ''}`
+    $('#env').innerHTML = `<span class="ico-group">${osIcon(health.platform, true)}<span>· ${esc(health.cpuModel)} · ${health.cores} cores · ${health.totalMemGB.toFixed(0)} GB · GPU via ${esc(health.gpuSource ?? 'n/a')}${health.powermetrics ? ' · power via powermetrics' : ''}</span></span>`
   } catch {
     /* shown by setConn */
   }
@@ -1710,7 +1761,7 @@ window.addEventListener('resize', () => {
   setInterval(async () => {
     try {
       health = await (await fetch('/health')).json()
-      $('#env').textContent = `${health.cpuModel} · ${health.cores} cores · ${health.totalMemGB.toFixed(0)} GB · GPU via ${health.gpuSource ?? 'n/a'}${health.powermetrics ? ' · power via powermetrics' : ''}`
+      $('#env').innerHTML = `<span class="ico-group">${osIcon(health.platform, true)}<span>· ${esc(health.cpuModel)} · ${health.cores} cores · ${health.totalMemGB.toFixed(0)} GB · GPU via ${esc(health.gpuSource ?? 'n/a')}${health.powermetrics ? ' · power via powermetrics' : ''}</span></span>`
     } catch {
       /* shown by setConn */
     }
