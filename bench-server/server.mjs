@@ -1114,6 +1114,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RESULTS_DIR = process.env.BENCH_RESULTS_DIR ? path.resolve(process.env.BENCH_RESULTS_DIR) : path.join(ROOT, 'bench-results') // tests use a temp dir
 const RECORDS_FILE = path.join(RESULTS_DIR, 'exports.jsonl')
 const DASHBOARD_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dashboard.html')
+const DOCS_FILE = path.join(ROOT, 'docs', 'index.html')
 mkdirSync(RESULTS_DIR, { recursive: true })
 ownByInvokingUser(RESULTS_DIR)
 if (existsSync(RECORDS_FILE)) ownByInvokingUser(RECORDS_FILE) // also repairs a file an older sudo run left root-owned
@@ -1318,6 +1319,25 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, readFileSync(DASHBOARD_FILE, 'utf8'), 'text/html; charset=utf-8')
     } catch {
       return send(res, 500, 'dashboard.html missing', 'text/plain')
+    }
+  }
+  if (req.method === 'GET' && p === '/docs') {
+    res.writeHead(302, { location: '/docs/' })
+    return res.end()
+  }
+  if (req.method === 'GET' && p === '/docs/') {
+    try {
+      return send(res, 200, readFileSync(DOCS_FILE, 'utf8'), 'text/html; charset=utf-8')
+    } catch {
+      return send(res, 500, 'docs/index.html missing', 'text/plain')
+    }
+  }
+  let assetMatch = /^\/docs\/assets\/([\w.-]+\.png)$/.exec(p)
+  if (req.method === 'GET' && assetMatch) {
+    try {
+      return send(res, 200, readFileSync(path.join(ROOT, 'docs', 'assets', assetMatch[1])), 'image/png')
+    } catch {
+      return send(res, 404, { error: 'asset not found' })
     }
   }
   if (req.method === 'GET' && p === '/health') {

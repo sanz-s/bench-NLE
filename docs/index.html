@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bunny NLE — Mediabunny Export Benchmark Docs</title>
+<style>
+  :root {
+    --bg: #0f1012;
+    --panel: #17181b;
+    --panel-2: #1f2025;
+    --surface: #121316;
+    --line: #282930;
+    --line-2: #363740;
+    --text: #f1f1f4;
+    --text-2: #a0a3ad;
+    --text-3: #6c707b;
+    --accent: #5b8cff;
+    --good: #59d659;
+    --warn: #f5a623;
+    --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font: 500 14.5px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  a { color: #8ab0ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 0.9em; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: #dbe4ff; }
+  pre { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55; margin: 12px 0 18px; }
+  pre code { background: none; border: 0; padding: 0; color: #e6ebfa; }
+  .copy-btn { position: absolute; top: 8px; right: 8px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text-2); font: 500 12px/1 system-ui, sans-serif; cursor: pointer; }
+  .copy-btn:hover { color: var(--text); border-color: #4d4e58; }
+
+  .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; background: rgba(15, 16, 18, 0.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: var(--text); }
+  .mark { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, var(--accent), #9b6bff); display: grid; place-items: center; flex: none; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tab { border: 1px solid transparent; background: transparent; color: var(--text-2); padding: 6px 12px; border-radius: 6px; font: inherit; font-size: 13.5px; cursor: pointer; }
+  .tab:hover { color: var(--text); background: var(--panel-2); }
+  .tab.active { background: rgba(91, 140, 255, 0.18); border-color: rgba(91, 140, 255, 0.4); color: #fff; font-weight: 600; }
+  .spacer { flex: 1; }
+  .search { height: 32px; min-width: 210px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); padding: 0 10px; font: inherit; font-size: 13px; }
+  .pill-link { height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .pill-link:hover { text-decoration: none; border-color: #4d4e58; background: #2a2b31; }
+
+  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 57px); }
+  .sidebar { position: sticky; top: 57px; height: calc(100vh - 57px); overflow-y: auto; border-right: 1px solid var(--line); padding: 18px 14px; background: var(--panel); }
+  .side-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin: 14px 8px 6px; }
+  .side-title:first-child { margin-top: 0; }
+  .side-link { display: block; padding: 6px 9px; border-radius: 6px; color: var(--text-2); font-size: 13.5px; }
+  .side-link:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
+  .side-link.active { background: rgba(91, 140, 255, 0.14); color: #fff; font-weight: 600; }
+
+  main { padding: 28px 34px 72px; width: 100%; max-width: 1160px; }
+  .page { display: none; }
+  .page.active { display: block; }
+  h1 { font-size: 28px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  .lead { color: var(--text-2); font-size: 15.5px; margin: 0 0 24px; }
+  h2 { font-size: 19px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 15.5px; margin: 22px 0 8px; color: #dbe4ff; }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 14px; padding-left: 22px; }
+  li { margin: 5px 0; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 18px 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; cursor: pointer; transition: border-color 120ms, background 120ms; }
+  .card:hover { border-color: var(--accent); background: var(--panel-2); }
+  .card h4 { margin: 0 0 6px; font-size: 15px; color: #fff; }
+  .card p { margin: 0; font-size: 13px; color: var(--text-2); }
+
+  .callout { background: rgba(91, 140, 255, 0.08); border: 1px solid rgba(91, 140, 255, 0.3); border-radius: 8px; padding: 12px 15px; margin: 14px 0 18px; font-size: 13.5px; }
+  .callout.warn { background: rgba(245, 166, 35, 0.08); border-color: rgba(245, 166, 35, 0.35); }
+  .callout b { color: #fff; }
+
+  .table-wrap { overflow-x: auto; margin: 12px 0 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); background: var(--panel-2); padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 4px; font-family: var(--mono); font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text-2); }
+  .badge.ok { color: var(--good); border-color: rgba(89, 214, 89, 0.35); }
+  .badge.warn { color: var(--warn); border-color: rgba(245, 166, 35, 0.35); }
+
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin: 16px 0 24px; }
+  figure.shot { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: zoom-in; transition: border-color 120ms; }
+  figure.shot:hover { border-color: var(--accent); }
+  figure.shot img { display: block; width: 100%; height: auto; border-bottom: 1px solid var(--line); }
+  figure.shot figcaption { padding: 9px 12px; font-size: 13px; color: var(--text-2); }
+  .lightbox { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.85); display: none; place-items: center; padding: 24px; cursor: zoom-out; }
+  .lightbox.on { display: grid; }
+  .lightbox img { max-width: 96vw; max-height: 92vh; border-radius: 8px; border: 1px solid var(--line-2); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7); }
+
+  .search-hit { background: rgba(91, 140, 255, 0.28); border-radius: 3px; padding: 0 2px; }
+  .hidden-by-search { display: none !important; }
+  .footer-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 38px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .footer-nav button { border: 1px solid var(--line-2); background: var(--panel); color: var(--text); padding: 9px 14px; border-radius: 8px; font: inherit; font-size: 13.5px; cursor: pointer; }
+  .footer-nav button:hover { border-color: var(--accent); background: var(--panel-2); }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    main { padding: 20px 16px 60px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="mark"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M4 16l5-6 4 4 7-8"/></svg></div>
+    <span>Bunny NLE Docs</span>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Documentation pages">
+    <button type="button" class="tab active" data-page="overview">Overview</button>
+    <button type="button" class="tab" data-page="benchmarks">What Benchmarks It Runs</button>
+    <button type="button" class="tab" data-page="how-it-works">How It’s Done</button>
+    <button type="button" class="tab" data-page="reading-results">How to Read Results</button>
+  </nav>
+  <div class="spacer"></div>
+  <input type="search" class="search" id="search" placeholder="Search current page…" aria-label="Search docs" />
+  <a class="pill-link" href="/" id="dash-link">Export Monitor ↗</a>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <main>
+    <!-- ================================================================ OVERVIEW -->
+    <article class="page active" id="page-overview">
+      <h1>Bunny NLE — Mediabunny Export Benchmarks</h1>
+      <p class="lead">A fully client-side non-linear video editor built to benchmark <b>Mediabunny</b> exports and conversions across browser engines (Blink, Gecko, WebKit) and operating systems (macOS, Linux, Windows). No <code>ffmpeg.wasm</code>, no server-side encoding.</p>
+
+      <div class="cards">
+        <div class="card" data-go="benchmarks">
+          <h4>1. What Benchmarks It Runs →</h4>
+          <p>All 22 scenarios, pinned-bitrate synthetic &amp; real fixtures, format matrix, effects catalog, and CLI flags.</p>
+        </div>
+        <div class="card" data-go="how-it-works">
+          <h4>2. How Benchmarking Is Done →</h4>
+          <p>Runner architecture, stage timers, main-thread/CDP probes, OS CPU/GPU/RAM/power samplers, and validity guards.</p>
+        </div>
+        <div class="card" data-go="reading-results">
+          <h4>3. How to Read Results →</h4>
+          <p>Every Speed &amp; Load column explained, cross-engine &amp; cross-OS rules, and dashboard/CSV deep-dives.</p>
+        </div>
+      </div>
+
+      <h2 id="ov-quickstart">Quick Start</h2>
+      <pre><code>npm install
+npx playwright install --with-deps   # Chromium, Firefox, WebKit (+ Linux system libs via sudo)
+
+# Run the editor standalone (+ optional live CPU/GPU sampler in a 2nd terminal)
+npm run dev                          # http://127.0.0.1:5173
+npm run bench:server                 # http://127.0.0.1:5199 (Export Monitor + /docs)</code></pre>
+
+      <h2 id="ov-commands">One-Command OS Benchmarks</h2>
+      <p>Checks the machine, starts <code>bench-server</code>, builds <code>dist/</code>, drives every major browser engine sequentially, writes a padded Markdown report + raw JSON/CSV, and stops the server:</p>
+      <pre><code>npm run bench:mac                    # macOS   (add -- --power for watts via sudo powermetrics)
+npm run bench:linux                  # Linux   (add -- --power for RAPL watts via sudo)
+npm run bench:win                    # Windows (per-process CPU &amp; GPU Engine counters)
+npm run bench:mac -- --check         # pre-flight machine checks only
+npm run bench:mac -- --scenario export-h264-worker --runs 5 --browsers chrome</code></pre>
+
+      <h2 id="ov-other">Other Suites</h2>
+      <pre><code>npm run bench:matrix                 # round-trip every encodable codec (full-file decode check)
+npm run bench -- --matrix-all        # every container × video × audio pairing
+npm run bench:fx                     # export &amp; measure Canvas2D composite cost per effect/transition
+npm run test:bench-server            # 40 OS-parser, stats &amp; session integration tests
+npm run test:regress                 # 66 export, measurement, editor &amp; report regression tests
+npm run test:ui                      # UI smoke tests with screenshots</code></pre>
+
+      <h2 id="ov-dashboard">Export Monitor Dashboard</h2>
+      <p>With <code>npm run bench:server</code> running, open <code>http://127.0.0.1:5199/</code>:</p>
+      <ul>
+        <li><b>Live view:</b> Progress, ETA, system CPU, browser CPU, GPU %, 500 ms main-thread blocking bars, real memory footprint, and watts.</li>
+        <li><b>Per-run Playwright grouping:</b> Playwright jobs are grouped per <code>npm run bench</code> invocation. Click a parent row for combined time-series charts with hover-only run &amp; sleep/cooldown highlights, click any chart header (or <code>⤢</code>) to maximize, and click a highlighted box or indented child row to open that individual run.</li>
+        <li><b>Compare:</b> Tick 2–4 results and click <b>Compare</b> for side-by-side metric bars and overlaid CPU/GPU timelines.</li>
+      </ul>
+      <div class="shots">
+        <figure class="shot"><img src="assets/editor.png" alt="Bunny NLE editor timeline and viewer" loading="lazy" /><figcaption><b>Bunny NLE Editor</b> — Multi-track timeline, live Canvas2D preview, inspector, and built-in Bench tab.</figcaption></figure>
+        <figure class="shot"><img src="assets/dashboard-grouped.png" alt="Export Monitor with grouped Playwright runs" loading="lazy" /><figcaption><b>Export Monitor</b> — Edge-to-edge layout with per-run Playwright grouping and indented child runs.</figcaption></figure>
+      </div>
+
+      <h2 id="ov-editor">Editor Capabilities &amp; Formats</h2>
+      <ul>
+        <li><b>Pure Canvas2D effects (preview matches export):</b> 10 text presets + 8 text effects, vector/emoji stickers, 49 transitions (with equal-power audio dips), 28 stackable video effects, 12 filter presets, and adjustment layers.</li>
+        <li><b>Import:</b> MP4/M4V/M4A, MOV, MKV, WebM, Ogg, MPEG-TS, MP3, WAV, AAC, FLAC, plus ProRes, AC-3/E-AC-3, DTS, and TrueHD via Mediabunny extensions; PNG/JPG/WebP/AVIF/GIF stills via <code>createImageBitmap</code>.</li>
+        <li><b>Export:</b> MP4, MOV, WebM, MKV, MPEG-TS, Ogg, MP3, WAV, AAC, FLAC (dynamically filtered to what the browser can encode).</li>
+      </ul>
+
+      <div class="footer-nav">
+        <span></span>
+        <button type="button" data-go="benchmarks">Next: What Benchmarks It Runs →</button>
+      </div>
+    </article>
+
+    <!-- ================================================================ BENCHMARKS -->
+    <article class="page" id="page-benchmarks">
+      <h1>What Benchmarks It Runs</h1>
+      <p class="lead">Four benchmark and verification suites covering single-file conversions, multi-track NLE exports, codec/container round-trips, and per-effect Canvas2D rendering cost.</p>
+
+      <h2 id="bm-browsers">1. Browsers &amp; Engines Tested</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Key</th><th>Browser</th><th>Engine</th><th>Platforms</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>chrome</code></td><td>Google Chrome (Playwright Chromium fallback)</td><td>Blink</td><td>macOS, Linux, Windows</td><td>Installed Chrome preferred for real hardware encoders</td></tr>
+            <tr><td><code>firefox</code></td><td>Firefox (Playwright build)</td><td>Gecko</td><td>macOS, Linux, Windows</td><td>Playwright cannot drive stock Firefox</td></tr>
+            <tr><td><code>webkit</code></td><td>WebKit (Playwright build)</td><td>WebKit</td><td><b>macOS only</b></td><td>Stands for Safari; skipped by design on Linux &amp; Windows</td></tr>
+            <tr><td><code>edge</code></td><td>Microsoft Edge (opt-in)</td><td>Blink</td><td>macOS, Linux, Windows</td><td><code>--browsers edge</code></td></tr>
+            <tr><td><code>chromium</code></td><td>Chromium (Playwright build, opt-in)</td><td>Blink</td><td>macOS, Linux, Windows</td><td><code>--browsers chromium</code> or <code>--chromium</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="bm-fixtures">2. Test Fixtures (Pinned-Bitrate Input Media)</h2>
+      <p>Generated once in the first browser and imported into every other browser so all engines convert <b>byte-identical inputs</b>. Explicit bitrates keep generated clips comparable across OSes (avoiding constant-QP vs bitrate fallback size divergence).</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Fixture ID</th><th>Resolution &amp; FPS</th><th class="num">Duration</th><th class="num">GOP</th><th>Content</th><th>Pinned Bitrate</th></tr></thead>
+          <tbody>
+            <tr><td><code>h264_1080p30</code></td><td>1920×1080 @ 30 fps</td><td class="num">10 s</td><td class="num">1 s</td><td>Smooth synthetic gradients &amp; shapes</td><td>6 Mbps video / 128 kbps AAC</td></tr>
+            <tr><td><code>h264_4k30</code></td><td>3840×2160 @ 30 fps</td><td class="num">5 s</td><td class="num">1 s</td><td>Smooth synthetic gradients &amp; shapes</td><td>16 Mbps video / 128 kbps AAC</td></tr>
+            <tr><td><code>camera_1080p30</code></td><td>1920×1080 @ 30 fps</td><td class="num">10 s</td><td class="num">2 s</td><td>Panning fine detail + per-frame sensor noise</td><td>12 Mbps video / 128 kbps AAC</td></tr>
+            <tr><td><code>matrix_small</code></td><td>640×360 @ 30 fps</td><td class="num">2 s</td><td class="num">1 s</td><td>Smooth synthetic (for <code>--matrix</code>)</td><td>1.5 Mbps video / 128 kbps AAC</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout"><b>Real footage:</b> Place any supported media file in <code>bench/fixtures/</code> and reference it in <code>bench/scenarios.mjs</code> as <code>fixture: 'file:&lt;name&gt;'</code>.</div>
+
+      <h2 id="bm-scenarios">3. Standard Suite (22 Scenarios)</h2>
+      <p>Defaults to <b>1 unrecorded warm-up</b> + <b>3 measured runs</b> per scenario, with cooldowns between runs and between scenarios.</p>
+
+      <h3>A. Single-File Conversions — Mediabunny <code>Conversion</code> API (8)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests</th></tr></thead>
+          <tbody>
+            <tr><td><code>conv-mp4-mkv-copy</code></td><td><code>h264_1080p30</code></td><td>MKV (H.264 / AAC)</td><td>Remux / stream copy (<code>allowCopy: true</code>)</td></tr>
+            <tr><td><code>conv-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td>Cross-codec video + audio transcode</td></tr>
+            <tr><td><code>conv-h264-av1-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (AV1 / AAC)</td><td>Heavy AV1 encode</td></tr>
+            <tr><td><code>conv-h264-hevc-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (HEVC / AAC)</td><td>H.265/HEVC encode (auto-skipped if unsupported)</td></tr>
+            <tr><td><code>conv-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td>Forced H.264 re-encode (no canvas)</td></tr>
+            <tr><td><code>conv-audio-mp3</code></td><td><code>h264_1080p30</code></td><td>MP3 (192 kbps)</td><td><code>@mediabunny/mp3-encoder</code> (LAME WASM)</td></tr>
+            <tr><td><code>conv-audio-flac</code></td><td><code>h264_1080p30</code></td><td>FLAC</td><td><code>@mediabunny/flac-encoder</code> (libFLAC WASM)</td></tr>
+            <tr><td><code>conv-audio-wav</code></td><td><code>h264_1080p30</code></td><td>WAV (PCM s16)</td><td>Uncompressed PCM decode + mux floor</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>B. Manual Pipeline Conversions (2)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests</th></tr></thead>
+          <tbody>
+            <tr><td><code>pipe-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td>Stage split &amp; canvas cost vs <code>conv-h264-h264-mp4</code></td></tr>
+            <tr><td><code>pipe-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td>Stage split &amp; encoder latency vs <code>conv-h264-vp9-webm</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>C. Multi-Track Timeline Exports (8)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Scenario ID</th><th>Timeline / Fixture</th><th>Run In</th><th>Settings</th><th>What it tests</th></tr></thead>
+          <tbody>
+            <tr><td><code>export-h264-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td>Baseline NLE export (V1 + PiP + title + audio fades)</td></tr>
+            <tr><td><code>export-h264-main</code></td><td>Basic / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td>Main-thread vs worker UI blocking</td></tr>
+            <tr><td><code>export-h264-hw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-hardware</code></td><td>Hardware H.264 encoder (skipped if none)</td></tr>
+            <tr><td><code>export-h264-sw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-software</code></td><td>Software H.264 encoder baseline</td></tr>
+            <tr><td><code>export-vp9-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>VP9 / Opus</td><td>VP9 timeline export</td></tr>
+            <tr><td><code>export-effects-worker</code></td><td>Effects / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td>Vintage filter + dissolve + sticker + lower-third + adjustment layer</td></tr>
+            <tr><td><code>export-effects-main</code></td><td>Effects / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td>Heavy compositing jank on main thread</td></tr>
+            <tr><td><code>export-h264-4k-worker</code></td><td>Basic / <code>h264_4k30</code></td><td>Worker</td><td>3840×2160 H.264</td><td>4K throughput, memory footprint, and stutter</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>D. Camera-Like High-Entropy Content (4)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Scenario ID</th><th>Type</th><th>Run In</th><th>Output</th><th>What it tests</th></tr></thead>
+          <tbody>
+            <tr><td><code>conv-camera-h264-mp4</code></td><td>Conversion</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td>High-entropy H.264 transcode</td></tr>
+            <tr><td><code>conv-camera-vp9-webm</code></td><td>Conversion</td><td>Worker</td><td>WebM (VP9 / Opus)</td><td>High-entropy VP9 transcode</td></tr>
+            <tr><td><code>export-camera-worker</code></td><td>Basic export</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td>High-entropy timeline export</td></tr>
+            <tr><td><code>export-camera-main</code></td><td>Basic export</td><td>Main</td><td>MP4 (H.264 / AAC)</td><td>High-entropy export on main thread</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="bm-flags">4. CLI Flags</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Flag</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>--check</code></td><td>off</td><td>Run machine checks only (OS, browsers, GPU source, power, permissions)</td></tr>
+            <tr><td><code>--power</code></td><td>off</td><td>Enable watts via <code>sudo</code> (<code>powermetrics</code> on macOS, RAPL on Linux); fails fast if a non-power server is already running</td></tr>
+            <tr><td><code>--scenario &lt;ids&gt;</code></td><td>all 22</td><td>Comma-separated scenario IDs (exits 2 with valid list if unknown)</td></tr>
+            <tr><td><code>--browsers &lt;list&gt;</code></td><td><code>all</code></td><td><code>all</code>, <code>chrome</code>, <code>firefox</code>, <code>webkit</code>, <code>edge</code>, <code>chromium</code></td></tr>
+            <tr><td><code>--runs N</code> / <code>--warmup N</code></td><td><code>3</code> / <code>1</code></td><td>Measured runs and unrecorded warm-ups per scenario</td></tr>
+            <tr><td><code>--cooldown S</code></td><td><code>3</code></td><td>Seconds between runs &amp; scenarios + wait for system CPU &lt; 25%</td></tr>
+            <tr><td><code>--aac auto|native|wasm</code></td><td><code>auto</code></td><td>Choose AAC encoder implementation under test</td></tr>
+            <tr><td><code>--full-verify</code></td><td>off (on for matrix)</td><td>Decode every single frame and audio sample instead of head + tail</td></tr>
+            <tr><td><code>--trace</code> / <code>--headless</code></td><td>off</td><td>Save Chrome DevTools traces / run headless</td></tr>
+            <tr><td><code>--report &lt;file.md&gt;</code></td><td>auto</td><td>Custom Markdown report path</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="footer-nav">
+        <button type="button" data-go="overview">← Overview</button>
+        <button type="button" data-go="how-it-works">Next: How Benchmarking Is Done →</button>
+      </div>
+    </article>
+
+    <!-- ================================================================ HOW IT WORKS -->
+    <article class="page" id="page-how-it-works">
+      <h1>How Benchmarking Is Done</h1>
+      <p class="lead">Architecture, strict measurement windows, OS-specific CPU/GPU/RAM/power probes, output verification, and run disqualification rules.</p>
+
+      <h2 id="hw-flow">1. End-to-End Execution Flow</h2>
+      <pre><code>npm run bench:&lt;mac|linux|win&gt;  (bench/bench-os.mjs)
+  1. Pre-flight machine checks (OS, localhost DNS, Node, browsers, display, AC/battery, GPU/power)
+  2. Starts bench-server on 127.0.0.1:5199 (fails fast on --power mismatch)
+  3. Production build (`vite build`)
+  4. bench/run.mjs
+       ├── Serves dist/ via `vite preview --host 127.0.0.1` (COOP/COEP on every response incl. 304)
+       ├── Launches each browser via Playwright (`host: '127.0.0.1'`)
+       ├── Tags page with browserPid + batchId; runs 3 × 120 ms main-thread probe self-test
+       ├── Generates each fixture once → imports byte-identical file into other browsers
+       └── Per scenario: capability check → cooldown → warm-up → N measured runs:
+             clearStaleSessions() → jobRunner.runAndReport()
+               ├── POST /sessions (takes baseline sample BEFORE registering session)
+               ├── __nleBenchGate('job-start') → CDP Performance.getMetrics snapshot #1
+               ├── startMainThreadWindow() + visibility watch + JS heap probe
+               ├── executeJob() in fresh Web Worker (or main thread)
+               ├── Freeze main-thread window (drain 150 ms for trailing Long Tasks)
+               ├── POST /sessions/:id/mark { name: 'job-end' } → final forced OS sample, freeze sampling
+               ├── __nleBenchGate('job-end') → CDP Performance.getMetrics snapshot #2
+               ├── Stop session BEFORE verification (so verification never pollutes CPU/GPU/RAM)
+               ├── verifyOutput() (re-probe + decode head &amp; tail, or full file)
+               └── POST /sessions/:id/report (saves record + time series to exports.jsonl)
+  5. Writes Markdown report + raw JSON/CSV (home directory stripped via withoutHome)</code></pre>
+
+      <h2 id="hw-timing">2. In-App Timing &amp; Stage Instrumentation</h2>
+      <ul>
+        <li><b>Worker spawn (<code>workerSpawnMs</code>):</b> Measured separately from <code>new Worker()</code> to <code>ready</code>; included in <code>wallMs</code>, excluded from <code>conversionMs</code>.</li>
+        <li><b>Stage timers (<code>src/media/jobs.js</code>):</b> <code>setup</code>, <code>decodeWait</code>, <code>composite</code>, <code>videoEncodeWait</code>, <code>audioDecodeMix</code>, <code>audioEncodeWait</code>, and <code>finalize</code>.</li>
+        <li><b>Encoder probe:</b> Hooks <code>onEncodedPacket</code> / <code>onEncoderConfig</code> for per-frame submit → packet latency (<code>avg</code>, <code>p95</code>, <code>max</code>) and <code>encoderSpan</code>.</li>
+        <li><b>AAC encoder selection (<code>src/media/extensions.js</code>):</b> Checks <code>AudioEncoder.isConfigSupported</code> per job’s exact sample rate and channel count; registers WASM AAC only when requested or when native AAC is unavailable.</li>
+      </ul>
+
+      <h2 id="hw-mainthread">3. Main-Thread &amp; UI Jank Probes</h2>
+      <ul>
+        <li><b>Cross-engine rAF gaps (<code>rafGapsOver50ms</code>):</b> Runs in Chrome, Firefox, and WebKit, counting frames &gt; 50 ms (including trailing stalls).</li>
+        <li><b>Long Tasks &amp; LoAF (Chromium):</b> <code>PerformanceObserver</code> clamped strictly to <code>[start, end]</code> with a 150 ms drain for trailing entries. Reported as <code>null</code> (<code>—</code>) on Firefox/WebKit, never <code>0</code>.</li>
+        <li><b>CDP <code>Performance.getMetrics</code> (Chromium):</b> Job-gated <code>TaskDuration</code>, <code>ScriptDuration</code>, <code>LayoutDuration</code>, and <code>RecalcStyleDuration</code>.</li>
+      </ul>
+
+      <h2 id="hw-probes">4. OS-Specific Resource Probes (<code>bench-server/</code>)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Metric</th><th>macOS</th><th>Linux</th><th>Windows</th></tr></thead>
+          <tbody>
+            <tr><td><b>System CPU</b></td><td><code>os.cpus()</code> deltas</td><td><code>os.cpus()</code> deltas</td><td><code>os.cpus()</code> deltas</td></tr>
+            <tr><td><b>Browser CPU</b></td><td>Native C <code>procstat</code> helper (<code>proc_pid_rusage</code>, ns precision; ~2–3% of 1 core)</td><td><code>/proc/&lt;pid&gt;/stat</code> (<code>utime + stime</code>)</td><td>Long-lived PowerShell <code>Win32_Process</code> loop; waits for fresh reading on <code>job-end</code></td></tr>
+            <tr><td><b>Browser Memory</b></td><td><code>phys_footprint</code> (incl. IOSurface) + RSS</td><td><code>smaps_rollup</code> PSS (awaited on <code>job-end</code>) + RSS</td><td><code>PrivatePageCount</code> + GPU process memory + WorkingSet</td></tr>
+            <tr><td><b>Whole GPU %</b></td><td><code>ioreg -c IOAccelerator</code> (busiest GPU)</td><td><code>nvidia-smi</code> → AMD <code>gpu_busy_percent</code> → Intel RC6 / xe <code>gtidle</code> → DRM fdinfo</td><td>PowerShell <code>Get-Counter</code> (auto-fallback to CIM); pre-job readings masked</td></tr>
+            <tr><td><b>Browser GPU %</b></td><td>Not exposed by macOS</td><td><code>/proc/&lt;pid&gt;/fdinfo</code> DRM client stats (deduped)</td><td>Per-PID <code>\GPU Engine(*)</code> counters</td></tr>
+            <tr><td><b>Out-of-process Media</b></td><td><code>VTEncoderXPCService</code> / <code>VTDecoderXPCService</code></td><td>—</td><td>—</td></tr>
+            <tr><td><b>Power (W)</b></td><td><code>sudo --powermetrics</code> (CPU/GPU W, MHz, E/P clusters)</td><td><code>sudo</code> RAPL <code>intel-rapl:0</code> (CPU package W)</td><td>NVIDIA <code>power.draw</code> only</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>Time-weighted averaging:</b> Every sample carries its exact <code>dtMs</code> interval; summary averages are weighted by <code>dtMs</code> so a short 40 ms forced tail sample never skews the average.</p>
+
+      <h2 id="hw-verify">5. Output Verification &amp; Disqualification Rules</h2>
+      <ul>
+        <li><b>Real decode check (<code>verifyOutput</code>):</b> Re-opens every output with Mediabunny, checks tracks, container MIME, codecs, dimensions, FPS (±2%), sample rate, channels, per-track duration (video ±1 frame, audio ± codec priming/padding slack), and decodes head + tail (or full file with <code>--full-verify</code> / <code>--matrix</code>). Retries with software video decode if the hardware decoder fails, labeling it <code>yes (software decode)</code>.</li>
+        <li><b>Strict run acceptance:</b> Any run that errored, failed verification, ran in a hidden tab (<code>tabHiddenMs &gt; 0</code>), spanned a machine sleep/stall (<code>suspendedMs &gt; 0</code>), or overlapped another claimed job is disqualified from medians and sets exit code <code>1</code>.</li>
+        <li><b>Real median row:</b> Picks one actual run (median by <code>conversionMs</code>) rather than mixing columns across runs, and reports <code>Spread %</code>.</li>
+      </ul>
+
+      <div class="footer-nav">
+        <button type="button" data-go="benchmarks">← What Benchmarks It Runs</button>
+        <button type="button" data-go="reading-results">Next: How to Read Results →</button>
+      </div>
+    </article>
+
+    <!-- ================================================================ READING RESULTS -->
+    <article class="page" id="page-reading-results">
+      <h1>How to Read Benchmark Results</h1>
+      <p class="lead">Every automated run writes a padded Markdown report (<code>bench-report-&lt;os&gt;-&lt;time&gt;.md</code>), raw JSON/CSV in <code>bench-results/</code>, and full time-series records in the Export Monitor dashboard.</p>
+
+      <h2 id="rr-anatomy">1. Report Structure</h2>
+      <ol>
+        <li><b>Verdict:</b> <code>PASSED (N of N runs verified)</code> or <code>FAILED</code> (any single failed, unverified, hidden, slept, or overlapped run fails the report).</li>
+        <li><b>Setup table:</b> OS, CPU, RAM, git commit/branch/dirty flag, headed/headless mode, GPU probe sources, <b>worst-case</b> Power &amp; Thermal conditions across all runs, test clip sizes (MB), AAC mode, and verification depth.</li>
+        <li><b>Browsers &amp; Engines side by side:</b> Exact versions, cross-origin isolation status, and median <code>Total ms</code> comparison across engines.</li>
+        <li><b>Per-browser Speed &amp; Load tables:</b> Both tables describe the exact same real median run per scenario.</li>
+        <li><b>Every run &amp; Machine checks:</b> Individual repetitions with any disqualification reason in <b>Problem</b>, plus pre-flight hardware checks.</li>
+      </ol>
+
+      <h2 id="rr-speed">2. Speed Table Columns</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Column</th><th>Meaning</th><th>How to interpret</th></tr></thead>
+          <tbody>
+            <tr><td><b>Passed</b></td><td>Passing / total runs</td><td>Expect <code>3/3</code>. If lower, check <b>Every run → Problem</b>.</td></tr>
+            <tr><td><b>Audio encoder</b></td><td><code>native-webcodecs</code>, <code>wasm-extension</code>, <code>mediabunny-pcm</code>, <code>copy</code></td><td>Firefox (all OSes) and Linux Chrome use <code>wasm-extension</code> for AAC under <code>--aac auto</code>.</td></tr>
+            <tr><td><b>Total ms</b></td><td>Whole job time (<code>conversionMs</code>) of the median run</td><td>Lower is faster. Excludes ~50–70 ms <code>workerSpawnMs</code> (recorded in CSV/JSON <code>wallMs</code>).</td></tr>
+            <tr><td><b>Spread %</b></td><td><code>(max − min) ÷ median × 100</code></td><td><span class="badge ok">&lt; 10%</span> stable · <span class="badge warn">&gt; 15–20%</span> throttling, power-plan shift, or bimodal speed.</td></tr>
+            <tr><td><b>Encode wait ms</b></td><td>Time awaiting <code>source.add()</code> + <code>finalize()</code></td><td><code>pipelined</code> for <code>Conversion</code>. Includes Canvas2D raster/readback &amp; queue back-pressure — not pure encoder busy time.</td></tr>
+            <tr><td><b>× realtime</b> / <b>fps</b></td><td><code>mediaSec ÷ totalSec</code> / <code>frames ÷ totalSec</code></td><td>End-to-end throughput. <code>5.0×</code> = 10 s clip finishes in 2 s.</td></tr>
+            <tr><td><b>Size MB</b></td><td>Output file size</td><td><b>Always read alongside Total ms.</b> Constant-QP encoders can output 10–15× larger files on noisy footage.</td></tr>
+            <tr><td><b>Verified</b></td><td><code>yes</code> / <code>yes (software decode)</code> / <code>no</code></td><td><code>yes (software decode)</code> = valid output file, but browser’s default (hardware) decoder failed on it.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="rr-load">3. Main Thread &amp; Machine Load Columns</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Column</th><th>Meaning</th><th>How to interpret</th></tr></thead>
+          <tbody>
+            <tr><td><b>TBT ms</b> / <b>Longest task</b></td><td>Total Blocking Time &amp; worst single long task (Chromium-only)</td><td>Often <code>0</code> even on main thread because Mediabunny yields every frame.</td></tr>
+            <tr><td><b>Main-thread ms</b></td><td>Chrome CDP <code>TaskDuration</code> over the job window</td><td><b>Best worker vs main-thread metric in Chrome</b>, even when TBT is <code>0</code>.</td></tr>
+            <tr><td><b>Frames &gt; 50 ms</b></td><td>Animation frames slower than 50 ms (UI jank)</td><td><b>Best cross-engine jank metric</b> (works in Chrome, Firefox, and WebKit).</td></tr>
+            <tr><td><b>CPU %</b> / <b>Browser CPU %</b></td><td>Whole-machine % (0–100%) / browser tree (100% = 1 core)</td><td>Browser CPU &gt; 100% (e.g. <code>450%</code> = 4.5 cores) indicates multi-threaded software encoding.</td></tr>
+            <tr><td><b>Media Enc CPU %</b></td><td>macOS <code>VTEncoderXPCService</code> CPU %</td><td><code>~10%</code> = hardware Media Engine; <code>~590%</code> = software fallback inside VideoToolbox (e.g. WebKit HEVC).</td></tr>
+            <tr><td><b>GPU %</b> / <b>Browser GPU %</b></td><td>Whole GPU / this browser’s own GPU share</td><td>High Browser GPU % on <code>pipe-*</code> / <code>export-*</code> vs low on <code>conv-*</code> signals heavy Canvas2D / readback cost.</td></tr>
+            <tr><td><b>CPU W</b> / <b>GPU W</b></td><td>Average power (only with <code>--power</code>)</td><td>Compare across browsers <b>on the same machine only</b>; <code>powermetrics</code> adds ~15–20% CPU load.</td></tr>
+            <tr><td><b>Browser Mem MB</b></td><td>Peak real memory footprint (RSS fallback)</td><td>Uses macOS <code>phys_footprint</code>, Linux PSS, or Windows private bytes to avoid RSS shared-memory over-counting.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="rr-rules">4. Fair Comparison Rules</h2>
+      <div class="callout warn">
+        <b>Cross-OS caveats to always check:</b>
+        <ul>
+          <li>Check <b>Setup → Test clips</b> to confirm fixture MB sizes match across reports.</li>
+          <li>Check <b>Setup → Power source &amp; Thermal</b> and <b>Spread %</b> for throttling.</li>
+          <li>Never compare <b>CPU W / GPU W</b> across macOS (<code>powermetrics</code>) and Linux (RAPL package incl. iGPU), and use runs <b>without <code>--power</code></b> for pure speed numbers.</li>
+          <li>Short jobs (&lt; 1 s, e.g. <code>conv-audio-wav</code>, <code>conv-mp4-mkv-copy</code>) capture only 1–2 OS samples (<code>sysSamples</code> in CSV): trust their <b>Total ms</b>, not their CPU/GPU %.</li>
+        </ul>
+      </div>
+
+      <h2 id="rr-dashboard">5. Export Monitor Charts &amp; Drill-Down</h2>
+      <p>Click any Playwright parent row for synchronized combined timelines (hover any chart to highlight the matching run or sleep/cooldown gap across all 4 charts; click a highlighted box to drill straight into that child run):</p>
+      <div class="shots">
+        <figure class="shot"><img src="assets/dashboard-combined.png" alt="Combined Playwright parent charts with hovered run highlight" loading="lazy" /><figcaption><b>Combined Playwright Run View</b> — Synchronized CPU, GPU, Main-thread, and Memory charts with hover highlight box and per-job <code>dt</code>.</figcaption></figure>
+        <figure class="shot"><img src="assets/dashboard-detail.png" alt="Individual child benchmark detail view" loading="lazy" /><figcaption><b>Individual Run Detail</b> — Stage breakdown bar, time-series charts, encoder latency, memory footprint, and probe attribution.</figcaption></figure>
+      </div>
+
+      <div class="footer-nav">
+        <button type="button" data-go="how-it-works">← How Benchmarking Is Done</button>
+        <button type="button" data-go="overview">Back to Overview</button>
+      </div>
+    </article>
+  </main>
+</div>
+<div class="lightbox" id="lightbox"><img alt="Zoomed screenshot" /></div>
+
+<script>
+'use strict'
+const PAGES = ['overview', 'benchmarks', 'how-it-works', 'reading-results']
+const PAGE_TITLES = {
+  overview: 'Overview',
+  benchmarks: 'What Benchmarks It Runs',
+  'how-it-works': 'How Benchmarking Is Done',
+  'reading-results': 'How to Read Results',
+}
+const $ = (s, el = document) => el.querySelector(s)
+
+function buildSidebar(pageId) {
+  const art = $(`#page-${pageId}`)
+  const headings = [...art.querySelectorAll('h2[id]')]
+  const pagesHtml = PAGES.map(
+    (p) => `<a class="side-link ${p === pageId ? 'active' : ''}" href="#${p}" data-go="${p}">${PAGE_TITLES[p]}</a>`,
+  ).join('')
+  const tocHtml = headings.map((h) => `<a class="side-link" href="#${h.id}">${h.textContent}</a>`).join('')
+  $('#sidebar').innerHTML = `<div class="side-title">Pages</div>${pagesHtml}<div class="side-title">On this page</div>${tocHtml}`
+}
+
+function showPage(id, pushHash = true) {
+  const target = PAGES.includes(id) ? id : 'overview'
+  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === `page-${target}`))
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.page === target))
+  buildSidebar(target)
+  $('#search').value = ''
+  filterCurrentPage('')
+  if (pushHash && location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`)
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+
+function filterCurrentPage(q) {
+  const art = $('.page.active')
+  if (!art) return
+  const term = q.trim().toLowerCase()
+  const blocks = art.querySelectorAll('p, li, tr, pre, .card, .callout')
+  for (const el of blocks) {
+    if (el.tagName === 'TR' && el.closest('thead')) continue
+    if (!term) {
+      el.classList.remove('hidden-by-search')
+      continue
+    }
+    el.classList.toggle('hidden-by-search', !el.textContent.toLowerCase().includes(term))
+  }
+}
+
+// copy buttons on code blocks
+document.querySelectorAll('pre').forEach((pre) => {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'copy-btn'
+  btn.textContent = 'Copy'
+  btn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(pre.querySelector('code').textContent)
+      btn.textContent = 'Copied ✓'
+      setTimeout(() => (btn.textContent = 'Copy'), 1400)
+    } catch {
+      btn.textContent = 'Failed'
+    }
+  }
+  pre.appendChild(btn)
+})
+
+document.addEventListener('click', (e) => {
+  const shot = e.target.closest('figure.shot img')
+  if (shot) {
+    const lb = $('#lightbox')
+    lb.querySelector('img').src = shot.src
+    lb.classList.add('on')
+    return
+  }
+  const go = e.target.closest('[data-go]')
+  if (go) {
+    e.preventDefault()
+    showPage(go.dataset.go)
+    return
+  }
+  const tab = e.target.closest('.tab[data-page]')
+  if (tab) showPage(tab.dataset.page)
+})
+$('#lightbox').addEventListener('click', () => $('#lightbox').classList.remove('on'))
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') $('#lightbox').classList.remove('on')
+})
+$('#search').addEventListener('input', (e) => filterCurrentPage(e.target.value))
+if (location.protocol === 'file:') $('#dash-link').href = 'http://127.0.0.1:5199/'
+
+window.addEventListener('hashchange', () => {
+  const h = location.hash.slice(1)
+  if (PAGES.includes(h)) showPage(h, false)
+})
+const initHash = location.hash.slice(1)
+showPage(PAGES.includes(initHash) ? initHash : 'overview', false)
+</script>
+</body>
+</html>
