@@ -123,8 +123,22 @@
   table.res tbody tr.sel { background: rgba(91, 140, 255, 0.1); }
   table.res tbody tr.group-row { background: var(--panel-2); font-weight: 600; }
   table.res tbody tr.group-row:hover { background: #26272d; }
-  table.res tbody tr.group-child td:first-child { padding-left: 22px; box-shadow: inset 3px 0 0 var(--line-2); }
-  .caret { display: inline-block; width: 14px; color: var(--text-3); font-family: var(--mono); }
+  table.res tbody tr.group-row.sel { background: rgba(91, 140, 255, 0.14); }
+  table.res tbody tr.group-child { background: rgba(255, 255, 255, 0.015); }
+  table.res tbody tr.group-child:hover { background: rgba(255, 255, 255, 0.04); }
+  table.res tbody tr.group-child.sel { background: rgba(91, 140, 255, 0.12); }
+  table.res tbody tr.group-child td:first-child { padding-left: 28px; box-shadow: inset 3px 0 0 rgba(91, 140, 255, 0.45); }
+  table.res tbody tr.group-child td.job { padding-left: 22px; }
+  .child-branch { color: var(--text-3); margin-right: 6px; font-family: var(--mono); }
+  .caret-btn { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 4px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text-2); font-family: var(--mono); font-size: 12px; padding: 0; vertical-align: middle; }
+  .caret-btn:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--line-2); color: var(--text); }
+  .group-bars { padding: 0 14px 14px; }
+  .group-bar-row { display: grid; grid-template-columns: minmax(180px, 280px) 1fr 78px 62px; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  .group-bar-row:hover { background: rgba(255, 255, 255, 0.035); }
+  .group-bar-row .glabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-bar-row .track { height: 12px; background: rgba(255, 255, 255, 0.04); border-radius: 0 4px 4px 0; overflow: hidden; }
+  .group-bar-row .fill { height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); min-width: 2px; }
+  .group-bar-row .val { font-family: var(--mono); text-align: right; }
   table.res td.job { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
   .empty { padding: 26px; text-align: center; color: var(--text-2); }
   .detail { margin-top: 14px; }
@@ -694,7 +708,9 @@ let records = []
 let kindFilter = 'all'
 let selected = [] // ids in selection order (compare colors follow this order)
 let openId = null
-let pwGroupOpen = false
+let openGroupKey = null
+const openGroups = new Set()
+let currentGroups = new Map() // groupKey → { key, rows, latestAt, ... }
 let sort = { key: 'savedAt', dir: -1 }
 
 const COLS = [
@@ -731,77 +747,151 @@ function visibleRecords() {
     })
 }
 
+const PW_CLUSTER_GAP_MS = 5 * 60 * 1000 // older records without batchId: > 5 min gap starts a new run group
+
+function buildPlaywrightGroups(pwRows) {
+  const byBatch = new Map()
+  const unbatched = []
+  for (const r of pwRows) {
+    if (r.meta?.batchId) {
+      const k = `batch:${r.meta.batchId}`
+      if (!byBatch.has(k)) byBatch.set(k, [])
+      byBatch.get(k).push(r)
+    } else unbatched.push(r)
+  }
+  const clusters = []
+  const chrono = [...unbatched].sort((a, b) => (a.meta.startedAt || 0) - (b.meta.startedAt || 0))
+  for (const r of chrono) {
+    const prev = clusters.at(-1)
+    const last = prev?.at(-1)
+    const prevEnd = last ? (last.meta.endedAt || last.meta.startedAt || 0) : 0
+    if (!prev || (r.meta.startedAt || 0) - prevEnd > PW_CLUSTER_GAP_MS) clusters.push([r])
+    else prev.push(r)
+  }
+  const rawGroups = [...byBatch.entries(), ...clusters.map((list) => [`cluster:${list[0].meta.startedAt || list[0].id}`, list])]
+  const avgOf = (list, fn) => {
+    const vals = list.map(fn).filter((v) => v != null && isFinite(v))
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+  }
+  return rawGroups.map(([key, list]) => {
+    // keep children in the active sort order
+    const order = new Map(pwRows.map((r, i) => [r.id, i]))
+    const rows = [...list].sort((a, b) => order.get(a.id) - order.get(b.id))
+    const latestAt = Math.max(...rows.map((r) => r.meta.startedAt || 0))
+    const earliestAt = Math.min(...rows.map((r) => r.meta.startedAt || 0))
+    const browsers = [...new Set(rows.map((r) => browserName(r.report, r.report.label)))]
+    const okCount = rows.filter((r) => r.report.status === 'done' && r.report.verify?.ok).length
+    const failCount = rows.filter((r) => r.report.status !== 'done').length
+    const totalBytes = rows.reduce((a, r) => a + (r.report.output?.bytes || 0), 0)
+    const convAvg = avgOf(rows, (r) => r.report.derived?.conversionMs)
+    const encAvg = avgOf(rows, (r) => encWait(r.report))
+    const speedAvg = avgOf(rows, (r) => r.report.derived?.realtimeFactor)
+    const tbtAvg = avgOf(rows, (r) => r.report.mainThread?.tbtMs)
+    const longestAvg = avgOf(rows, (r) => r.report.mainThread?.longestTaskMs)
+    const cpuAvg = avgOf(rows, (r) => r.report.system?.cpuSystemPct?.avg)
+    const gpuAvg = avgOf(rows, (r) => r.report.system?.gpuDevicePct?.avg)
+    return { key, rows, latestAt, earliestAt, browsers, okCount, failCount, totalBytes, convAvg, encAvg, speedAvg, tbtAvg, longestAvg, cpuAvg, gpuAvg }
+  })
+}
+
+function groupSortValue(g, key) {
+  switch (key) {
+    case 'savedAt': return g.latestAt
+    case 'kind': return 'playwright'
+    case 'job': return `Playwright run ${g.latestAt}`
+    case 'out': return g.browsers.join(', ')
+    case 'runIn': return 'grouped'
+    case 'conv': return g.convAvg
+    case 'enc': return g.encAvg
+    case 'speed': return g.speedAvg
+    case 'tbt': return g.tbtAvg
+    case 'longest': return g.longestAvg
+    case 'cpu': return g.cpuAvg
+    case 'gpu': return g.gpuAvg
+    case 'size': return g.totalBytes
+    case 'ok': return g.failCount ? -1 : g.okCount === g.rows.length ? 1 : 0
+    default: return g.latestAt
+  }
+}
+
 function renderRow(r, extraCls = '') {
   const si = selected.indexOf(r.id)
   const cls = [extraCls, r.id === openId ? 'sel' : ''].filter(Boolean).join(' ')
-  return `<tr data-id="${r.id}" class="${cls}">${COLS.map((c) =>
-    c.key === 'sel'
-      ? `<td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick="${r.id}" ${si >= 0 ? 'checked' : ''} aria-label="Select for compare" />${si >= 0 && si < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[si]})">${si + 1}</span>` : ''}</label></td>`
-      : `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${c.fmt(c.get(r))}</td>`,
-  ).join('')}</tr>`
+  const isChild = extraCls.includes('group-child')
+  return `<tr data-id="${r.id}" class="${cls}">${COLS.map((c) => {
+    if (c.key === 'sel') {
+      return `<td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick="${r.id}" ${si >= 0 ? 'checked' : ''} aria-label="Select for compare" />${si >= 0 && si < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[si]})">${si + 1}</span>` : ''}</label></td>`
+    }
+    const val = c.fmt(c.get(r))
+    return `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${isChild && c.key === 'job' ? `<span class="child-branch">↳</span>${val}` : val}</td>`
+  }).join('')}</tr>`
 }
 
-function renderPlaywrightGroup(pwRows) {
-  const pwIds = pwRows.map((r) => r.id)
+function renderPlaywrightGroup(g) {
+  const isOpen = openGroups.has(g.key)
+  const pwIds = g.rows.map((r) => r.id)
   const picked = pwIds.filter((id) => selected.includes(id)).length
   const allPicked = picked > 0 && picked === pwIds.length
-  const latestAt = Math.max(...pwRows.map((r) => r.meta.startedAt || 0))
-  const browsers = [...new Set(pwRows.map((r) => browserName(r.report, r.report.label)))]
-  const okCount = pwRows.filter((r) => r.report.status === 'done' && r.report.verify?.ok).length
-  const failCount = pwRows.filter((r) => r.report.status !== 'done').length
-  const avgOf = (fn) => {
-    const vals = pwRows.map(fn).filter((v) => v != null && isFinite(v))
-    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
-  }
-  const totalBytes = pwRows.reduce((a, r) => a + (r.report.output?.bytes || 0), 0)
   const okHtml =
-    okCount === pwRows.length
-      ? `<span class="ok">✓ ${okCount}/${pwRows.length} ok</span>`
-      : failCount
-        ? `<span class="bad">✗ ${okCount}/${pwRows.length} ok</span>`
-        : `<span class="warn">⚠ ${okCount}/${pwRows.length} ok</span>`
-  const header = `<tr class="group-row" data-group="playwright" aria-expanded="${pwGroupOpen}">
-    <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="playwright" ${allPicked ? 'checked' : ''} aria-label="Select all Playwright runs" /></label></td>
-    <td>${fmtTime(latestAt)}</td>
+    g.okCount === g.rows.length
+      ? `<span class="ok">✓ ${g.okCount}/${g.rows.length} ok</span>`
+      : g.failCount
+        ? `<span class="bad">✗ ${g.okCount}/${g.rows.length} ok</span>`
+        : `<span class="warn">⚠ ${g.okCount}/${g.rows.length} ok</span>`
+  const header = `<tr class="group-row ${openGroupKey === g.key ? 'sel' : ''}" data-group="${esc(g.key)}" aria-expanded="${isOpen}" title="Click row for combined chart; click arrow to expand runs">
+    <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="${esc(g.key)}" ${allPicked ? 'checked' : ''} aria-label="Select all runs in this group" /></label></td>
+    <td>${fmtTime(g.latestAt)}</td>
     <td><span class="badge">Playwright</span></td>
-    <td class="job"><span class="caret">${pwGroupOpen ? '▾' : '▸'}</span>All Playwright runs <span class="badge">${pwRows.length} run${pwRows.length === 1 ? '' : 's'}</span></td>
-    <td class="muted">${esc(browsers.join(', '))}</td>
-    <td class="muted">grouped</td>
-    <td class="num">${fmtMs(avgOf((r) => r.report.derived?.conversionMs))}</td>
-    <td class="num">${fmtMs(avgOf((r) => encWait(r.report)))}</td>
-    <td class="num">${fmtX(avgOf((r) => r.report.derived?.realtimeFactor))}</td>
-    <td class="num">${fmtMs(avgOf((r) => r.report.mainThread?.tbtMs))}</td>
-    <td class="num">${fmtMs(avgOf((r) => r.report.mainThread?.longestTaskMs))}</td>
-    <td class="num">${fmtPct(avgOf((r) => r.report.system?.cpuSystemPct?.avg))}</td>
-    <td class="num">${fmtPct(avgOf((r) => r.report.system?.gpuDevicePct?.avg))}</td>
-    <td class="num">${fmtBytes(totalBytes)}</td>
+    <td class="job"><button type="button" class="caret-btn" data-toggle-group="${esc(g.key)}" aria-label="${isOpen ? 'Collapse' : 'Expand'} group">${isOpen ? '▾' : '▸'}</button>Playwright run <span class="badge">${g.rows.length} run${g.rows.length === 1 ? '' : 's'}</span></td>
+    <td class="muted">${esc(g.browsers.join(', '))}</td>
+    <td class="muted">combined</td>
+    <td class="num">${fmtMs(g.convAvg)}</td>
+    <td class="num">${fmtMs(g.encAvg)}</td>
+    <td class="num">${fmtX(g.speedAvg)}</td>
+    <td class="num">${fmtMs(g.tbtAvg)}</td>
+    <td class="num">${fmtMs(g.longestAvg)}</td>
+    <td class="num">${fmtPct(g.cpuAvg)}</td>
+    <td class="num">${fmtPct(g.gpuAvg)}</td>
+    <td class="num">${fmtBytes(g.totalBytes)}</td>
     <td>${okHtml}</td>
   </tr>`
-  return header + (pwGroupOpen ? pwRows.map((r) => renderRow(r, 'group-child')).join('') : '')
+  return header + (isOpen ? g.rows.map((r) => renderRow(r, 'group-child')).join('') : '')
 }
 
 function renderTable() {
   const rows = visibleRecords()
   const t = $('#table')
+  currentGroups = new Map()
   if (!records.length) {
     t.innerHTML = `<tbody><tr><td class="empty">No exports recorded yet. Export or convert something in the editor and it will appear here.</td></tr></tbody>`
   } else if (!rows.length) {
     t.innerHTML = `<tbody><tr><td class="empty">No results match the filter.</td></tr></tbody>`
   } else {
     const editorRows = rows.filter((r) => r.source !== 'playwright')
-    const pwRows = rows.filter((r) => r.source === 'playwright')
-    t.innerHTML = `<thead><tr>${COLS.map((c) => `<th class="${c.num ? 'num' : ''}" data-k="${c.key}" ${sort.key === c.key ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${c.label}</th>`).join('')}</tr></thead>
-    <tbody>${editorRows.map((r) => renderRow(r)).join('')}${pwRows.length ? renderPlaywrightGroup(pwRows) : ''}</tbody>`
-    const groupCb = t.querySelector('input[data-pick-group="playwright"]')
-    if (groupCb) {
-      const picked = pwRows.filter((r) => selected.includes(r.id)).length
-      groupCb.indeterminate = picked > 0 && picked < pwRows.length
+    const pwGroups = buildPlaywrightGroups(rows.filter((r) => r.source === 'playwright'))
+    for (const g of pwGroups) currentGroups.set(g.key, g)
+    const c = COLS.find((x) => x.key === sort.key)
+    const items = [
+      ...editorRows.map((r) => ({ kind: 'row', r, val: c?.get ? c.get(r) : r.savedAt })),
+      ...pwGroups.map((g) => ({ kind: 'group', g, val: groupSortValue(g, sort.key) })),
+    ].sort((a, b) => {
+      if (a.val == null) return 1
+      if (b.val == null) return -1
+      return (a.val > b.val ? 1 : a.val < b.val ? -1 : 0) * sort.dir
+    })
+    t.innerHTML = `<thead><tr>${COLS.map((col) => `<th class="${col.num ? 'num' : ''}" data-k="${col.key}" ${sort.key === col.key ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${col.label}</th>`).join('')}</tr></thead>
+    <tbody>${items.map((it) => (it.kind === 'row' ? renderRow(it.r) : renderPlaywrightGroup(it.g))).join('')}</tbody>`
+    for (const g of pwGroups) {
+      const cb = t.querySelector(`input[data-pick-group="${CSS.escape(g.key)}"]`)
+      if (!cb) continue
+      const picked = g.rows.filter((r) => selected.includes(r.id)).length
+      cb.indeterminate = picked > 0 && picked < g.rows.length
     }
   }
   $('#compare').disabled = selected.length < 2 || selected.length > 4
   $('#compare').textContent = selected.length >= 2 ? `Compare ${selected.length}` : 'Compare'
   $('#compare').title = selected.length > 4 ? 'Compare up to 4 results at a time' : 'Tick 2–4 results to compare'
-  $('#del').disabled = !selected.length && !openId
+  $('#del').disabled = !selected.length && !openId && !openGroupKey
 }
 
 async function loadRecords(selectNewest = false) {
@@ -831,6 +921,7 @@ const STAGES = [
 
 async function openDetail(id) {
   openId = id
+  openGroupKey = null
   renderTable()
   const el = $('#detail')
   el.hidden = false
@@ -953,10 +1044,111 @@ async function openDetail(id) {
     </dl>`
   $('#close-detail').onclick = () => {
     openId = null
+    openGroupKey = null
     el.hidden = true
     renderTable()
   }
   renderSeriesCharts($('#detail-charts'), rec.series, Math.max(dur, 1000), { gpuSource: rec.report.system?.method?.gpu, browser: browserName(rec.report, rec.report.label) })
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+// ---------------------------------------------------------------- combined Playwright run view
+async function openGroupDetail(groupKey) {
+  const g = currentGroups.get(groupKey)
+  if (!g) return
+  openGroupKey = groupKey
+  openId = null
+  renderTable()
+  const el = $('#detail')
+  el.hidden = false
+  el.innerHTML = `<div class="empty">Loading combined charts for ${g.rows.length} runs…</div>`
+  const full = (await Promise.all(g.rows.map((r) => fetch(`/records/${encodeURIComponent(r.id)}`).then((x) => x.json())))).sort(
+    (a, b) => (a.meta.startedAt || 0) - (b.meta.startedAt || 0),
+  )
+  const t0 = full[0]?.meta?.startedAt ?? 0
+  const samples = []
+  const mainThread = []
+  let lastT = null
+  for (const rec of full) {
+    const off = (rec.meta.startedAt || t0) - t0
+    const sList = rec.series?.samples ?? []
+    // insert a null break between jobs so lines don't bridge across cooldown gaps
+    if (lastT != null && sList.length && off + sList[0].t - lastT > 1500) {
+      samples.push({ t: lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
+    }
+    for (const s of sList) {
+      const t = off + s.t
+      samples.push({ ...s, t })
+      lastT = t
+    }
+    for (const m of rec.series?.mainThread ?? []) mainThread.push({ ...m, t: off + m.t })
+  }
+  const spanMs = Math.max(
+    1000,
+    ...full.map((r) => ((r.meta.endedAt || r.meta.startedAt || t0) - t0)),
+    lastT ?? 0,
+  )
+  const totalConvMs = full.reduce((a, r) => a + (r.report.derived?.conversionMs || 0), 0)
+  const maxConv = Math.max(...full.map((r) => r.report.derived?.conversionMs || 0), 1)
+  const peakFp = Math.max(...full.map((r) => r.report.system?.browserFootprintMB?.max ?? 0), 0)
+  const peakRss = Math.max(...full.map((r) => r.report.system?.browserRssMB?.max ?? 0), 0)
+  const avgPower = (k) => {
+    const vals = full.map((r) => r.report.system?.[k]?.avg).filter((v) => v != null && isFinite(v))
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+  }
+  const cpuW = avgPower('cpuPowerW')
+  const gpuW = avgPower('gpuPowerW')
+  const gpuSrc = full.find((r) => r.report.system?.method?.gpu)?.report?.system?.method?.gpu
+  const browserLbl = g.browsers.length === 1 ? g.browsers[0] : 'Browser'
+
+  el.innerHTML = `
+    <div class="detail-head">
+      <span class="title">Playwright run · ${fmtTime(g.earliestAt)}</span>
+      <span class="badge">${full.length} run${full.length === 1 ? '' : 's'}</span>
+      <span class="badge">${esc(g.browsers.join(', '))}</span>
+      <span class="badge ${g.okCount === full.length ? 'ok' : 'warn'}">${g.okCount}/${full.length} verified</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn" id="toggle-group-children">${openGroups.has(groupKey) ? 'Hide' : 'Show'} children</button>
+      <button type="button" class="btn" id="close-detail">Close</button>
+    </div>
+    <div class="tiles">
+      ${liveTile('Total span', fmtMs(spanMs), `${full.length} jobs · encode sum ${fmtMs(totalConvMs)}`)}
+      ${liveTile('Avg conversion', fmtMs(g.convAvg), `avg speed ${fmtX(g.speedAvg)}`)}
+      ${liveTile('System CPU avg', fmtPct(g.cpuAvg), `GPU avg ${fmtPct(g.gpuAvg)}`, css('--c-cpu'))}
+      ${liveTile('Memory peak', peakFp ? `${(peakFp / 1024).toFixed(2)} GB` : peakRss ? `${(peakRss / 1024).toFixed(2)} GB` : '—', peakFp ? 'real footprint' : 'RSS', css('--c-mem'))}
+      ${liveTile('Total output', fmtBytes(g.totalBytes), `${g.okCount}/${full.length} verified`)}
+      ${cpuW != null || gpuW != null ? liveTile('Power avg', `${cpuW != null ? cpuW.toFixed(1) + ' W CPU' : '—'}`, gpuW != null ? `${gpuW.toFixed(1)} W GPU` : '') : ''}
+    </div>
+    <div class="charts" id="detail-charts"></div>
+    <div class="group-bars">
+      <div class="small muted" style="padding: 0 8px 6px">Individual runs in this batch (click any bar or child row to open its benchmark)</div>
+      ${full
+        .map((r) => {
+          const ms = r.report.derived?.conversionMs
+          const pct = ms != null ? (ms / maxConv) * 100 : 0
+          const ok = r.report.status === 'done' && r.report.verify?.ok
+          return `<div class="group-bar-row" data-open-child="${r.id}">
+            <span class="glabel" title="${esc(r.report.label)}">${esc(r.report.label)}</span>
+            <div class="track"><div class="fill" style="width:${pct}%"></div></div>
+            <span class="val">${fmtMs(ms)}</span>
+            <span class="${ok ? 'ok' : 'bad'}">${ok ? '✓ ok' : '⚠ check'}</span>
+          </div>`
+        })
+        .join('')}
+    </div>`
+  $('#toggle-group-children').onclick = () => {
+    if (openGroups.has(groupKey)) openGroups.delete(groupKey)
+    else openGroups.add(groupKey)
+    $('#toggle-group-children').textContent = `${openGroups.has(groupKey) ? 'Hide' : 'Show'} children`
+    renderTable()
+  }
+  $('#close-detail').onclick = () => {
+    openGroupKey = null
+    el.hidden = true
+    renderTable()
+  }
+  el.querySelectorAll('[data-open-child]').forEach((row) => row.addEventListener('click', () => openDetail(row.dataset.openChild)))
+  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, spanMs, { gpuSource: gpuSrc, browser: browserLbl })
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -965,6 +1157,7 @@ async function openCompare() {
   const ids = selected.slice(0, 4)
   const recs = await Promise.all(ids.map((id) => fetch(`/records/${encodeURIComponent(id)}`).then((r) => r.json())))
   openId = null
+  openGroupKey = null
   renderTable()
   const el = $('#detail')
   el.hidden = false
@@ -1059,17 +1252,26 @@ $('#table').addEventListener('click', (e) => {
     sort = { key: th.dataset.k, dir: sort.key === th.dataset.k ? -sort.dir : -1 }
     return renderTable()
   }
-  const grp = e.target.closest('tr[data-group="playwright"]')
-  if (grp) {
-    pwGroupOpen = !pwGroupOpen
+  const toggleBtn = e.target.closest('button[data-toggle-group]')
+  if (toggleBtn) {
+    const key = toggleBtn.dataset.toggleGroup
+    if (openGroups.has(key)) openGroups.delete(key)
+    else openGroups.add(key)
     return renderTable()
+  }
+  const grp = e.target.closest('tr[data-group]')
+  if (grp) {
+    return openGroupDetail(grp.dataset.group)
   }
   const tr = e.target.closest('tr[data-id]')
   if (tr) openDetail(tr.dataset.id)
 })
 $('#table').addEventListener('change', (e) => {
-  if (e.target.dataset?.pickGroup === 'playwright') {
-    const pwIds = visibleRecords().filter((r) => r.source === 'playwright').map((r) => r.id)
+  const gKey = e.target.dataset?.pickGroup
+  if (gKey) {
+    const g = currentGroups.get(gKey)
+    if (!g) return
+    const pwIds = g.rows.map((r) => r.id)
     selected = e.target.checked ? [...new Set([...selected, ...pwIds])] : selected.filter((id) => !pwIds.includes(id))
     return renderTable()
   }
@@ -1089,12 +1291,13 @@ $('#dl-csv').addEventListener('click', () => {
   download(toCSV(rows), `exports-${stamp()}.csv`, 'text/csv')
 })
 $('#del').addEventListener('click', async () => {
-  const ids = selected.length ? selected : openId ? [openId] : []
+  const ids = selected.length ? selected : openId ? [openId] : openGroupKey ? (currentGroups.get(openGroupKey)?.rows.map((r) => r.id) ?? []) : []
   if (!ids.length || !confirm(`Delete ${ids.length} result${ids.length > 1 ? 's' : ''}? This can't be undone.`)) return
   await Promise.all(ids.map((id) => fetch(`/records/${encodeURIComponent(id)}`, { method: 'DELETE' })))
   selected = []
-  if (ids.includes(openId)) {
+  if (ids.includes(openId) || openGroupKey) {
     openId = null
+    openGroupKey = null
     $('#detail').hidden = true
   }
   loadRecords()

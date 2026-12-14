@@ -424,7 +424,10 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
       const isolated = await p.evaluate(() => crossOriginIsolated)
       info.isolated = isolated
       if (!isolated) blog('WARNING: page is not cross-origin isolated; extension WASM will use slower threading')
-      await p.evaluate((pid) => window.__nleBench.setRootPid(pid), browserPid)
+      await p.evaluate(([pid, batch]) => {
+        window.__nleBench.setRootPid(pid)
+        window.__nleBench.setBatchId(batch)
+      }, [browserPid, stamp])
       await p.evaluate((on) => (on ? localStorage.setItem('bench.fullVerify', '1') : localStorage.removeItem('bench.fullVerify')), FULL_VERIFY)
       await p.evaluate((m) => localStorage.setItem('bench.aacEncoder', m), AAC)
       if (first) {

@@ -15,7 +15,7 @@ import { TEXT_FX, TEXT_PRESETS } from '../media/effects/text'
 import { EFFECTS, newEffect } from '../media/effects/fx/videoEffects'
 import { TRANSITIONS } from '../media/effects/transitions'
 import { STICKERS } from '../media/effects/stickers'
-import { serverHealth, setAutomated, setServerRootPid } from './serverClient'
+import { serverHealth, setAutomated, setBatchId, setServerRootPid } from './serverClient'
 import { flattenReport, toCSV } from './metrics'
 import { installMainThreadObservers, startMainThreadWindow } from './mainThread'
 import { runAndReport, verifyOutput } from './jobRunner'
@@ -86,9 +86,14 @@ const api = {
     setServerRootPid(pid)
   },
 
-  /** Tag runs as automated so the dashboard hides them by default. */
+  /** Tag runs as automated so the dashboard groups them per invocation. */
   setAutomated(v) {
     setAutomated(v)
+  },
+
+  /** Tag all jobs of one `bench/run.mjs` invocation with the same batch id. */
+  setBatchId(id) {
+    setBatchId(id)
   },
 
   /** Fresh empty timeline at the given size. Imported/generated assets are kept unless keepAssets is false. */
