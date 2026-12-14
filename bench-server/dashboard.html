@@ -313,42 +313,15 @@ function drawChart(cv, opts) {
   ctx.beginPath()
   ctx.rect(L, T - 2, pw, ph + 4)
   ctx.clip()
-  if (opts.segments?.length) {
+  if (opts.segments?.length && cv._hoverT != null) {
     const hovered = segmentAt(opts.segments, cv._hoverT)
-    opts.segments.forEach((seg, idx) => {
-      if (seg.end < t0 || seg.start > t1) return
-      const sx0 = Math.max(L, x(seg.start))
-      const sx1 = Math.min(w - R, x(seg.end))
-      const sw = sx1 - sx0
-      if (hovered && hovered === seg) {
-        ctx.fillStyle = 'rgba(91, 140, 255, 0.12)'
-        ctx.fillRect(sx0, T, Math.max(1, sw), ph)
-      } else if (idx % 2 === 1) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.025)'
-        ctx.fillRect(sx0, T, Math.max(1, sw), ph)
-      }
-      // vertical dashed separator at each run's start
-      if (idx > 0 && seg.start >= t0 && seg.start <= t1) {
-        const lx = Math.round(x(seg.start)) + 0.5
-        ctx.save()
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
-        ctx.lineWidth = 1
-        ctx.setLineDash([3, 3])
-        ctx.beginPath(); ctx.moveTo(lx, T); ctx.lineTo(lx, T + ph); ctx.stroke()
-        ctx.restore()
-      }
-      // subtle run label at top of band when wide enough (e.g. maximized or zoomed in)
-      if (sw >= 54) {
-        ctx.save()
-        ctx.beginPath(); ctx.rect(sx0 + 3, T, sw - 6, 16); ctx.clip()
-        ctx.font = '10px ui-monospace, Menlo, monospace'
-        ctx.fillStyle = hovered === seg ? 'rgba(241, 241, 244, 0.9)' : 'rgba(160, 163, 173, 0.65)'
-        ctx.textAlign = 'left'
-        ctx.textBaseline = 'top'
-        ctx.fillText(seg.label, sx0 + 4, T + 2)
-        ctx.restore()
-      }
-    })
+    if (hovered && hovered.end >= t0 && hovered.start <= t1) {
+      const sx0 = Math.max(L, x(hovered.start))
+      const sx1 = Math.min(w - R, x(hovered.end))
+      const sw = Math.max(1, sx1 - sx0)
+      ctx.fillStyle = hovered.isGap ? 'rgba(245, 166, 35, 0.13)' : 'rgba(91, 140, 255, 0.12)'
+      ctx.fillRect(sx0, T, sw, ph)
+    }
   }
   for (const s0 of opts.series) {
     const s = { ...s0, points: inWindow(s0.points, t0 - (s0.barWidthMs ?? 0), t1 + (s0.barWidthMs ?? 0)) }
@@ -614,15 +587,20 @@ function attachHover(cv, format) {
     if (px < c.L || px > r.width - c.R) return leave()
     cv._hoverT = c.t0 + ((px - c.L) / c.pw) * c.span
     drawChart(cv, c.opts)
-    let snappedT = null
-    const rows = c.opts.series.map((s) => {
-      const pts = s.points.filter((q) => q.v != null)
-      const p = s.kind === 'bar' ? pts.find((q) => cv._hoverT <= q.t && cv._hoverT > q.t - s.barWidthMs) ?? { v: 0, t: cv._hoverT } : nearest(pts, cv._hoverT)
-      if (p && snappedT == null && s.kind !== 'bar') snappedT = p.t
-      return p ? `<div class="row"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <b>${format(p.v, s)}</b></div>` : ''
-    }).join('')
-    const seg = segmentAt(c.opts.segments, cv._hoverT) ?? segmentAt(c.opts.segments, snappedT)
-    tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s</div>${rows}`
+    const directSeg = segmentAt(c.opts.segments, cv._hoverT)
+    if (directSeg?.isGap) {
+      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s · idle between runs</div>`
+    } else {
+      let snappedT = null
+      const rows = c.opts.series.map((s) => {
+        const pts = s.points.filter((q) => q.v != null)
+        const p = s.kind === 'bar' ? pts.find((q) => cv._hoverT <= q.t && cv._hoverT > q.t - s.barWidthMs) ?? { v: 0, t: cv._hoverT } : nearest(pts, cv._hoverT)
+        if (p && snappedT == null && s.kind !== 'bar') snappedT = p.t
+        return p ? `<div class="row"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <b>${format(p.v, s)}</b></div>` : ''
+      }).join('')
+      const seg = directSeg ?? segmentAt(c.opts.segments, snappedT)
+      tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s</div>${rows}`
+    }
     tip.style.display = 'block'
     const tw = tip.offsetWidth
     tip.style.left = `${Math.min(window.innerWidth - tw - 8, e.clientX + 14) + window.scrollX}px`
@@ -1164,6 +1142,7 @@ async function openDetail(id) {
       ${/HeadlessChrome/.test(r.env?.userAgent ?? '') ? kv('Browser mode', '<span class="warn">⚠ headless: GPU / encoder numbers may be software fallbacks</span>') : ''}
       ${r.visibility ? kv('Tab visibility', visibilityText(r.visibility)) : kv('Tab visibility', '<span class="muted">not recorded (older record)</span>')}
       ${sys.overlap ? kv('Overlapping jobs', `<span class="warn">⚠ ${esc(sys.overlap.note)}</span> ${sys.overlap.sessions.map((o) => `${esc(o.label)} (${(o.overlapMs / 1000).toFixed(1)} s)`).join(' · ')}`) : ''}
+      ${r.suspendedMs > 0 ? kv('Machine sleep / stall', `<span class="warn">⚠ paused for ${fmtMs(r.suspendedMs)} during the job</span>`) : ''}
       ${sys.orphaned ? kv('Session', '<span class="warn">⚠ expired: the page stopped responding mid-job</span>') : ''}
       ${kv('Recorded samples', `${rec.series.samples.length} CPU/GPU · ${rec.series.mainThread.length} main-thread${sys.sampledMs != null ? ` · ${(sys.sampledMs / 1000).toFixed(2)} s sampled (${esc(sys.sampleWindow)}), time-weighted averages` : ' · <span class="muted">unweighted averages (older record)</span>'}`)}
     </dl>`
@@ -1195,11 +1174,16 @@ async function openGroupDetail(groupKey) {
   const mainThread = []
   const segments = []
   let lastT = null
+  let prevSegEnd = null
   for (const rec of full) {
     const off = (rec.meta.startedAt || t0) - t0
     const sList = rec.series?.samples ?? []
     const segEnd = Math.max(off + (sList.at(-1)?.t ?? 0), (rec.meta.endedAt || rec.meta.startedAt || t0) - t0)
+    if (prevSegEnd != null && off - prevSegEnd >= 500) {
+      segments.push({ start: prevSegEnd, end: off, label: `Sleep / cooldown (${fmtMs(off - prevSegEnd)})`, isGap: true })
+    }
     segments.push({ start: off, end: segEnd, label: rec.report.label, id: rec.id })
+    prevSegEnd = segEnd
     // insert a null break between jobs so lines don't bridge across cooldown gaps
     if (lastT != null && sList.length && off + sList[0].t - lastT > 1500) {
       samples.push({ t: lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
@@ -1254,12 +1238,13 @@ async function openGroupDetail(groupKey) {
         .map((r) => {
           const ms = r.report.derived?.conversionMs
           const pct = ms != null ? (ms / maxConv) * 100 : 0
-          const ok = r.report.status === 'done' && r.report.verify?.ok
+          const ok = r.report.status === 'done' && r.report.verify?.ok && !(r.report.suspendedMs > 0)
+          const badge = r.report.suspendedMs > 0 ? `<span class="warn">⚠ slept</span>` : ok ? '<span class="ok">✓ ok</span>' : '<span class="bad">⚠ check</span>'
           return `<div class="group-bar-row" data-open-child="${r.id}">
             <span class="glabel" title="${esc(r.report.label)}">${esc(r.report.label)}</span>
             <div class="track"><div class="fill" style="width:${pct}%"></div></div>
             <span class="val">${fmtMs(ms)}</span>
-            <span class="${ok ? 'ok' : 'bad'}">${ok ? '✓ ok' : '⚠ check'}</span>
+            ${badge}
           </div>`
         })
         .join('')}
