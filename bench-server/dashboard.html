@@ -314,14 +314,27 @@ function drawChart(cv, opts) {
   ctx.beginPath()
   ctx.rect(L, T - 2, pw, ph + 4)
   ctx.clip()
-  if (opts.segments?.length && cv._hoverT != null) {
-    const hovered = segmentAt(opts.segments, cv._hoverT)
-    if (hovered && hovered.end >= t0 && hovered.start <= t1) {
+  if (opts.segments?.length) {
+    const hovered = cv._hoverT != null ? segmentAt(opts.segments, cv._hoverT) : null
+    // compact orange vertical boxes for sleep / cooldown gaps (always visible so collapsed gaps are clear)
+    for (const seg of opts.segments) {
+      if (!seg.isGap || seg.end < t0 || seg.start > t1) continue
+      const sx0 = Math.max(L, x(seg.start))
+      const sx1 = Math.min(w - R, x(seg.end))
+      const sw = Math.max(4, sx1 - sx0)
+      const isHov = hovered === seg
+      ctx.fillStyle = isHov ? 'rgba(245, 166, 35, 0.48)' : 'rgba(245, 166, 35, 0.24)'
+      ctx.fillRect(sx0, T, sw, ph)
+      ctx.strokeStyle = isHov ? 'rgba(245, 166, 35, 0.9)' : 'rgba(245, 166, 35, 0.55)'
+      ctx.lineWidth = 1
+      ctx.strokeRect(Math.round(sx0) + 0.5, T + 0.5, Math.max(3, Math.round(sw) - 1), ph - 1)
+    }
+    // hover-only blue highlight box for the single active run under the cursor
+    if (hovered && !hovered.isGap && hovered.end >= t0 && hovered.start <= t1) {
       const sx0 = Math.max(L, x(hovered.start))
       const sx1 = Math.min(w - R, x(hovered.end))
-      const sw = Math.max(1, sx1 - sx0)
-      ctx.fillStyle = hovered.isGap ? 'rgba(245, 166, 35, 0.13)' : 'rgba(91, 140, 255, 0.12)'
-      ctx.fillRect(sx0, T, sw, ph)
+      ctx.fillStyle = 'rgba(91, 140, 255, 0.12)'
+      ctx.fillRect(sx0, T, Math.max(1, sx1 - sx0), ph)
     }
   }
   for (const s0 of opts.series) {
@@ -623,8 +636,8 @@ function attachHover(cv, format) {
     setGroupHover(cv, hoverT)
     const directSeg = segmentAt(c.opts.segments, hoverT)
     if (directSeg?.isGap) {
-      const dtS = (Math.max(0, hoverT - directSeg.start) / 1000).toFixed(1)
-      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(hoverT / 1000).toFixed(1)} s · dt = ${dtS} s · idle between runs</div>`
+      const ms = Math.round(directSeg.sleepMs ?? (directSeg.end - directSeg.start))
+      tip.innerHTML = `<div class="tip-run">Sleep / cooldown</div><div class="row"><span class="swatch" style="background:var(--warning)"></span>Sleep <b>${ms.toLocaleString()} ms</b> <span class="muted">(${fmtMs(ms)})</span></div>`
     } else {
       let snappedT = null
       const rows = c.opts.series.map((s) => {
@@ -1207,35 +1220,36 @@ async function openGroupDetail(groupKey) {
     (a, b) => (a.meta.startedAt || 0) - (b.meta.startedAt || 0),
   )
   const t0 = full[0]?.meta?.startedAt ?? 0
+  const COMPACT_GAP_MS = 1200 // compress long sleep / cooldown gaps into a slim orange vertical box
   const samples = []
   const mainThread = []
   const segments = []
-  let lastT = null
-  let prevSegEnd = null
+  let cursor = 0
+  let prevWallEnd = null
   for (const rec of full) {
-    const off = (rec.meta.startedAt || t0) - t0
+    const wallStart = rec.meta.startedAt || t0
     const sList = rec.series?.samples ?? []
-    const segEnd = Math.max(off + (sList.at(-1)?.t ?? 0), (rec.meta.endedAt || rec.meta.startedAt || t0) - t0)
-    if (prevSegEnd != null && off - prevSegEnd >= 500) {
-      segments.push({ start: prevSegEnd, end: off, label: `Sleep / cooldown (${fmtMs(off - prevSegEnd)})`, isGap: true })
+    const runDur = Math.max(sList.at(-1)?.t ?? 0, (rec.meta.endedAt || wallStart) - wallStart, 200)
+    if (prevWallEnd != null) {
+      const actualGapMs = Math.max(0, wallStart - prevWallEnd)
+      if (actualGapMs >= 500) {
+        const visualGapMs = Math.min(actualGapMs, COMPACT_GAP_MS)
+        samples.push({ t: cursor + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
+        segments.push({ start: cursor, end: cursor + visualGapMs, label: `Sleep / cooldown (${Math.round(actualGapMs)} ms)`, sleepMs: actualGapMs, isGap: true })
+        cursor += visualGapMs
+      }
     }
-    segments.push({ start: off, end: segEnd, label: rec.report.label, id: rec.id })
-    prevSegEnd = segEnd
-    // insert a null break between jobs so lines don't bridge across cooldown gaps
-    if (lastT != null && sList.length && off + sList[0].t - lastT > 1500) {
-      samples.push({ t: lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
-    }
-    for (const s of sList) {
-      const t = off + s.t
-      samples.push({ ...s, t })
-      lastT = t
-    }
+    const off = cursor
+    segments.push({ start: off, end: off + runDur, label: rec.report.label, id: rec.id })
+    for (const s of sList) samples.push({ ...s, t: off + s.t })
     for (const m of rec.series?.mainThread ?? []) mainThread.push({ ...m, t: off + m.t })
+    cursor += runDur
+    prevWallEnd = wallStart + runDur
   }
+  const chartSpanMs = Math.max(1000, cursor)
   const spanMs = Math.max(
     1000,
-    ...full.map((r) => ((r.meta.endedAt || r.meta.startedAt || t0) - t0)),
-    lastT ?? 0,
+    ...full.map((r) => (r.meta.endedAt || r.meta.startedAt || t0) - t0),
   )
   const totalConvMs = full.reduce((a, r) => a + (r.report.derived?.conversionMs || 0), 0)
   const maxConv = Math.max(...full.map((r) => r.report.derived?.conversionMs || 0), 1)
@@ -1298,7 +1312,7 @@ async function openGroupDetail(groupKey) {
     renderTable()
   }
   el.querySelectorAll('[data-open-child]').forEach((row) => row.addEventListener('click', () => openDetail(row.dataset.openChild)))
-  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, spanMs, { gpuSource: gpuSrc, browser: browserLbl, segments })
+  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, chartSpanMs, { gpuSource: gpuSrc, browser: browserLbl, segments })
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
