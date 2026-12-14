@@ -112,6 +112,8 @@ const OS_LABEL = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.p
 if (!['auto', 'native', 'wasm'].includes(AAC)) throw new Error(`--aac must be auto, native or wasm (got ${AAC})`)
 
 const log = (...a) => console.log('[bench]', ...a)
+// IST (Asia/Kolkata, fixed UTC+05:30, no DST) for report filenames and Setup Date
+const istIso = (d = new Date()) => new Date(d.getTime() + 330 * 60_000).toISOString()
 
 // ------------------------------------------------------------------ serve the app
 async function waitFor(url, ms = 30000) {
@@ -231,7 +233,7 @@ async function main() {
   log(`output verification: ${FULL_VERIFY ? 'full decode (every frame and sample)' : 'head + tail decode'}`)
 
   mkdirSync(OUT, { recursive: true })
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const stamp = istIso().replace(/[:.]/g, '-').slice(0, 19)
   const allReports = []
   const rows = []
   const summary = []
@@ -281,7 +283,7 @@ async function main() {
   // Worst-case power/thermal across all runs so mid-suite throttling or battery drop is visible in Setup
   const cond = aggregateConditions(measuredReports.length ? measuredReports : allReports)
   const env = {
-    Date: new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC',
+    Date: istIso().replace('T', ' ').slice(0, 19) + ' IST',
     ...(COMMENT ? { Comments: COMMENT } : {}),
     OS: `${OS_LABEL} ${os.release()} (${os.arch()})`,
     CPU: `${os.cpus()[0]?.model?.trim() ?? 'unknown'} × ${os.cpus().length} threads`,
