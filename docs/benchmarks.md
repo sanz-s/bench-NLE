@@ -122,6 +122,7 @@ All flags pass through `npm run bench:mac|linux|win -- <flags>`:
 |---|---|---|
 | `--check` | off | Run machine checks only (OS, browsers, GPU source, power, file permissions) |
 | `--power` | off | Enable power watts via `sudo` (`powermetrics` on macOS, RAPL on Linux) |
+| `--comments "<text>"` | none | Attach a note to the run (shown in Markdown Setup, JSON, and as the Playwright group title in the Export Monitor) |
 | `--scenario <id>[,<id>…]` | all 22 | Run specific scenario(s); exits 2 with valid IDs if any name is mistyped |
 | `--browsers <list>` | `all` | Comma-separated: `all`, `chrome`, `firefox`, `webkit`, `edge`, `chromium` |
 | `--runs N` | `3` | Measured repetitions per scenario |

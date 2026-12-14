@@ -96,6 +96,15 @@ export function TopBar() {
           <Icon name="gauge" size={14} /> Dashboard
         </a>
       )}
+      <a
+        className="btn btn-small dash-link"
+        href="/docs/"
+        target="_blank"
+        rel="noopener"
+        title="Open Bunny NLE benchmark documentation"
+      >
+        Docs
+      </a>
       <IconButton icon="keyboard" label="Keyboard shortcuts" shortcut="?" onClick={() => setState({ dialog: { type: 'shortcuts' } })} />
       {job && (
         <div

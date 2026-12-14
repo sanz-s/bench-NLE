@@ -119,6 +119,7 @@
   </nav>
   <div class="spacer"></div>
   <input type="search" class="search" id="search" placeholder="Search current page…" aria-label="Search docs" />
+  <a class="pill-link" href="http://127.0.0.1:5173/" id="editor-link">Editor ↗</a>
   <a class="pill-link" href="/" id="dash-link">Export Monitor ↗</a>
 </header>
 
@@ -230,73 +231,95 @@ npm run test:ui                      # UI smoke tests with screenshots</code></p
       <div class="callout"><b>Real footage:</b> Place any supported media file in <code>bench/fixtures/</code> and reference it in <code>bench/scenarios.mjs</code> as <code>fixture: 'file:&lt;name&gt;'</code>.</div>
 
       <h2 id="bm-scenarios">3. Standard Suite (22 Scenarios)</h2>
-      <p>Defaults to <b>1 unrecorded warm-up</b> + <b>3 measured runs</b> per scenario, with cooldowns between runs and between scenarios.</p>
+      <p>Defaults to <b>1 unrecorded warm-up</b> (eliminates JIT &amp; worker cold-start) + <b>3 measured runs</b> per scenario, with cooldowns between runs and between scenarios. Every scenario runs in a <b>Web Worker</b> unless marked <b>Main</b>, and every output is re-opened and decoded to verify it isn’t corrupt or truncated.</p>
 
-      <h3>A. Single-File Conversions — Mediabunny <code>Conversion</code> API (8)</h3>
+      <h3>A. Single-File Conversions — Mediabunny <code>Conversion</code> API (8 scenarios)</h3>
+      <p><b>Pipeline:</b> <code>Input → Mediabunny Conversion (internal decode + encode + mux) → Output</code>. <b>No 2D canvas is touched.</b> Answers: <i>“How fast is raw Mediabunny demuxing, WebCodecs / WASM encoding, and muxing on its own?”</i></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests</th></tr></thead>
+          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests &amp; why it matters</th></tr></thead>
           <tbody>
-            <tr><td><code>conv-mp4-mkv-copy</code></td><td><code>h264_1080p30</code></td><td>MKV (H.264 / AAC)</td><td>Remux / stream copy (<code>allowCopy: true</code>)</td></tr>
-            <tr><td><code>conv-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td>Cross-codec video + audio transcode</td></tr>
-            <tr><td><code>conv-h264-av1-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (AV1 / AAC)</td><td>Heavy AV1 encode</td></tr>
-            <tr><td><code>conv-h264-hevc-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (HEVC / AAC)</td><td>H.265/HEVC encode (auto-skipped if unsupported)</td></tr>
-            <tr><td><code>conv-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td>Forced H.264 re-encode (no canvas)</td></tr>
-            <tr><td><code>conv-audio-mp3</code></td><td><code>h264_1080p30</code></td><td>MP3 (192 kbps)</td><td><code>@mediabunny/mp3-encoder</code> (LAME WASM)</td></tr>
-            <tr><td><code>conv-audio-flac</code></td><td><code>h264_1080p30</code></td><td>FLAC</td><td><code>@mediabunny/flac-encoder</code> (libFLAC WASM)</td></tr>
-            <tr><td><code>conv-audio-wav</code></td><td><code>h264_1080p30</code></td><td>WAV (PCM s16)</td><td>Uncompressed PCM decode + mux floor</td></tr>
+            <tr><td><code>conv-mp4-mkv-copy</code></td><td><code>h264_1080p30</code></td><td>MKV (H.264 / AAC)</td><td><b>Zero-transcode remux / stream copy</b> (<code>allowCopy: true</code>). Repackages existing H.264 + AAC packets from MP4 into MKV without decoding or re-encoding. Measures the pure demux + mux speed floor.</td></tr>
+            <tr><td><code>conv-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td><b>Forced H.264 re-encode without a canvas</b> (<code>allowCopy: false</code>). The clean baseline for H.264 decode + encode speed — compare directly against <code>pipe-h264-h264-mp4</code> and <code>export-h264-worker</code> to isolate Canvas2D overhead.</td></tr>
+            <tr><td><code>conv-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td><b>Cross-codec transcode to open web formats</b> (VP9 video + native Opus audio). Reveals large engine gaps (e.g. Chrome’s fast VP9 encoder vs Firefox’s slower software VP9).</td></tr>
+            <tr><td><code>conv-h264-av1-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (AV1 / AAC)</td><td><b>Heavy next-gen AV1 encode.</b> Stresses multi-core CPU (or hardware AV1 where present) and tests whether the browser’s default decoder can read back its own AV1 output (vs software-decode fallback).</td></tr>
+            <tr><td><code>conv-h264-hevc-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (HEVC / AAC)</td><td><b>H.265 / HEVC transcode.</b> Auto-skipped where unsupported (e.g. Firefox). Catches out-of-process hardware vs software VideoToolbox fallback on macOS (<code>Media Enc CPU %</code>).</td></tr>
+            <tr><td><code>conv-audio-mp3</code></td><td><code>h264_1080p30</code></td><td>MP3 (192 kbps)</td><td><b>WASM LAME MP3 audio extension</b> (<code>@mediabunny/mp3-encoder</code>). Drops video and tests SharedArrayBuffer / WASM audio encoding speed.</td></tr>
+            <tr><td><code>conv-audio-flac</code></td><td><code>h264_1080p30</code></td><td>FLAC</td><td><b>WASM lossless libFLAC extension</b> (<code>@mediabunny/flac-encoder</code>). Tests lossless audio compression throughput in WASM.</td></tr>
+            <tr><td><code>conv-audio-wav</code></td><td><code>h264_1080p30</code></td><td>WAV (PCM s16)</td><td><b>Uncompressed PCM audio baseline.</b> No audio encoder work — measures pure audio decode + WAV mux overhead.</td></tr>
           </tbody>
         </table>
       </div>
 
-      <h3>B. Manual Pipeline Conversions (2)</h3>
+      <h3>B. Manual Pipeline Conversions (2 scenarios)</h3>
+      <p><b>Pipeline:</b> <code>VideoReader (CanvasSink) → OffscreenCanvas 2D draw → CanvasSource.add() → Output</code>. Unlike the opaque <code>Conversion</code> API, this exposes <b>per-stage timers</b> (<code>decodeWait</code>, <code>composite</code>, <code>videoEncodeWait</code>, <code>finalize</code>) and <b>per-frame encoder latency</b>. Answers: <i>“Where does time actually go — decode, canvas raster/readback, or encoder back-pressure?”</i></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests</th></tr></thead>
+          <thead><tr><th>Scenario ID</th><th>Fixture</th><th>Output</th><th>What it tests &amp; why it matters</th></tr></thead>
           <tbody>
-            <tr><td><code>pipe-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td>Stage split &amp; canvas cost vs <code>conv-h264-h264-mp4</code></td></tr>
-            <tr><td><code>pipe-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td>Stage split &amp; encoder latency vs <code>conv-h264-vp9-webm</code></td></tr>
+            <tr><td><code>pipe-h264-h264-mp4</code></td><td><code>h264_1080p30</code></td><td>MP4 (H.264 / AAC)</td><td><b>Exact same transcode as <code>conv-h264-h264-mp4</code>, but routed through a 2D canvas.</b> Subtracting the two exposes the exact Canvas2D draw + GPU readback penalty (which revealed Chrome 158’s ~2–3× canvas slowdown on Linux &amp; Windows).</td></tr>
+            <tr><td><code>pipe-h264-vp9-webm</code></td><td><code>h264_1080p30</code></td><td>WebM (VP9 / Opus)</td><td><b>Manual-pipeline VP9 + Opus transcode.</b> Separates decode wait, canvas draw, and VP9 encoder back-pressure, and lets you compare manual pipeline throughput against Mediabunny’s internal <code>Conversion</code> pipelining.</td></tr>
           </tbody>
         </table>
       </div>
 
-      <h3>C. Multi-Track Timeline Exports (8)</h3>
+      <h3>C. Multi-Track Timeline Exports (8 scenarios)</h3>
+      <p><b>Pipeline:</b> Renders a real multi-track NLE edit through the shared <code>compositor.js</code> path (identical to the live preview) + <code>audioMix.js</code> resampling/gain/fades. Answers: <i>“How fast is real NLE editing export, does Web Worker mode keep the UI responsive, how much do hardware encoders and effects matter, and how well does 4K scale?”</i></p>
+      <ul>
+        <li><b>Basic timeline:</b> 10 s main video on V1 + linked audio on A1 (0.9 gain, 0.5 s fade-in/out) + scaled picture-in-picture video on V2 + title text overlay on V2.</li>
+        <li><b>Effects timeline:</b> Split V1 clip with Vintage filter on half 1 + 1 s cross-dissolve cut + animated Star sticker &amp; Lower-Third text on V2 + Cinematic adjustment layer with vignette on V3 (exercises isolated full-frame offscreen layers).</li>
+      </ul>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Scenario ID</th><th>Timeline / Fixture</th><th>Run In</th><th>Settings</th><th>What it tests</th></tr></thead>
+          <thead><tr><th>Scenario ID</th><th>Timeline / Fixture</th><th>Run In</th><th>Settings</th><th>What it tests &amp; why it matters</th></tr></thead>
           <tbody>
-            <tr><td><code>export-h264-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td>Baseline NLE export (V1 + PiP + title + audio fades)</td></tr>
-            <tr><td><code>export-h264-main</code></td><td>Basic / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td>Main-thread vs worker UI blocking</td></tr>
-            <tr><td><code>export-h264-hw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-hardware</code></td><td>Hardware H.264 encoder (skipped if none)</td></tr>
-            <tr><td><code>export-h264-sw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-software</code></td><td>Software H.264 encoder baseline</td></tr>
-            <tr><td><code>export-vp9-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>VP9 / Opus</td><td>VP9 timeline export</td></tr>
-            <tr><td><code>export-effects-worker</code></td><td>Effects / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td>Vintage filter + dissolve + sticker + lower-third + adjustment layer</td></tr>
-            <tr><td><code>export-effects-main</code></td><td>Effects / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td>Heavy compositing jank on main thread</td></tr>
-            <tr><td><code>export-h264-4k-worker</code></td><td>Basic / <code>h264_4k30</code></td><td>Worker</td><td>3840×2160 H.264</td><td>4K throughput, memory footprint, and stutter</td></tr>
+            <tr><td><code>export-h264-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td><b>Primary NLE export benchmark.</b> Two simultaneous video decoders (main + PiP), Canvas2D compositing, audio mixing, and default H.264/AAC encoding off the main thread.</td></tr>
+            <tr><td><code>export-h264-main</code></td><td>Basic / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td><b>Worker vs main-thread UI jank test.</b> Exact same edit as <code>export-h264-worker</code> on the page’s main thread — compare <code>Main-thread ms</code> (Chrome CDP) and <code>Frames &gt; 50 ms</code> (all engines) to see how much stutter the worker avoids.</td></tr>
+            <tr><td><code>export-h264-hw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-hardware</code></td><td><b>Hardware H.264 encoder speed &amp; power.</b> Explicitly requests hardware acceleration; auto-skipped via capability check on browsers without a hardware H.264 encoder (e.g. Linux Chrome/Firefox).</td></tr>
+            <tr><td><code>export-h264-sw</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td><code>prefer-software</code></td><td><b>Software H.264 encoder baseline.</b> Forces software encoding so you can compare against <code>export-h264-worker</code> (to tell whether the default used hardware or software) and against <code>export-h264-hw</code>.</td></tr>
+            <tr><td><code>export-vp9-worker</code></td><td>Basic / <code>h264_1080p30</code></td><td>Worker</td><td>VP9 / Opus</td><td><b>Multi-track WebM (VP9 / Opus) export.</b> Tests NLE compositing paired with a heavier non-H.264 video codec.</td></tr>
+            <tr><td><code>export-effects-worker</code></td><td>Effects / <code>h264_1080p30</code></td><td>Worker</td><td>H.264 / AAC</td><td><b>Canvas2D effects &amp; transition cost.</b> Compare against <code>export-h264-worker</code> to measure the extra cost of filters, cross-dissolves, animated stickers, text presets, and adjustment layers (exposes slow Canvas2D filter paths like Firefox’s).</td></tr>
+            <tr><td><code>export-effects-main</code></td><td>Effects / <code>h264_1080p30</code></td><td>Main</td><td>H.264 / AAC</td><td><b>Worst-case UI responsiveness test.</b> Heavy multi-layer Canvas2D effects running directly on the main thread.</td></tr>
+            <tr><td><code>export-h264-4k-worker</code></td><td>Basic / <code>h264_4k30</code></td><td>Worker</td><td>3840×2160 H.264</td><td><b>4K (4× pixel count) stress test.</b> Tests 4K decode/composite/encode throughput, peak memory footprint (<code>Browser Mem MB</code>), memory retention after heavy jobs, and whether worker mode still causes UI frame drops under 4K pressure.</td></tr>
           </tbody>
         </table>
       </div>
 
-      <h3>D. Camera-Like High-Entropy Content (4)</h3>
+      <h3>D. Camera-Like High-Entropy Content (4 scenarios)</h3>
+      <p><b>Why this group exists:</b> Smooth synthetic gradients compress trivially. <code>camera_1080p30</code> adds panning fine detail (forces real motion search), per-frame sensor noise (prevents inter-frame skip), and a 2 s GOP. Answers: <i>“How do encoders behave on harder, realistic-entropy footage — both in speed and in output file size?”</i></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Scenario ID</th><th>Type</th><th>Run In</th><th>Output</th><th>What it tests</th></tr></thead>
+          <thead><tr><th>Scenario ID</th><th>Type</th><th>Run In</th><th>Output</th><th>What it tests &amp; why it matters</th></tr></thead>
           <tbody>
-            <tr><td><code>conv-camera-h264-mp4</code></td><td>Conversion</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td>High-entropy H.264 transcode</td></tr>
-            <tr><td><code>conv-camera-vp9-webm</code></td><td>Conversion</td><td>Worker</td><td>WebM (VP9 / Opus)</td><td>High-entropy VP9 transcode</td></tr>
-            <tr><td><code>export-camera-worker</code></td><td>Basic export</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td>High-entropy timeline export</td></tr>
-            <tr><td><code>export-camera-main</code></td><td>Basic export</td><td>Main</td><td>MP4 (H.264 / AAC)</td><td>High-entropy export on main thread</td></tr>
+            <tr><td><code>conv-camera-h264-mp4</code></td><td>Conversion</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td><b>Harder H.264 transcode (no canvas).</b> Exposes constant-QP output size blow-up vs bitrate-capped encoders and real motion-estimation cost.</td></tr>
+            <tr><td><code>conv-camera-vp9-webm</code></td><td>Conversion</td><td>Worker</td><td>WebM (VP9 / Opus)</td><td><b>Hardest single-file encode in the suite.</b> Stresses software VP9 rate-distortion search on noisy panning frames (the longest scenario on Firefox).</td></tr>
+            <tr><td><code>export-camera-worker</code></td><td>Basic export</td><td>Worker</td><td>MP4 (H.264 / AAC)</td><td><b>Harder NLE timeline export in a worker.</b> Tests two concurrent high-entropy 1080p decoders (V1 + PiP) + compositing + H.264 encode.</td></tr>
+            <tr><td><code>export-camera-main</code></td><td>Basic export</td><td>Main</td><td>MP4 (H.264 / AAC)</td><td><b>Harder NLE export on the main thread.</b> Measures UI jank under realistic decode/encode load without a worker.</td></tr>
           </tbody>
         </table>
       </div>
 
-      <h2 id="bm-flags">4. CLI Flags</h2>
+      <h2 id="bm-other">4. Other Benchmark &amp; Verification Suites</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Command</th><th>What it tests</th></tr></thead>
+          <tbody>
+            <tr><td><code>npm run bench:matrix</code> / <code>--matrix-all</code></td><td><b>Codec &amp; container compatibility matrix.</b> Converts a 2 s clip through every encodable container × video × audio pairing and runs <b>full-file decode verification</b> (every frame and audio sample checked).</td></tr>
+            <tr><td><code>npm run bench:fx</code></td><td><b>Per-effect Canvas2D cost catalog.</b> Exports all 28 video effects, 49 transitions, and 8 text effects individually through the worker, verifies each output, and saves per-effect composite ms to CSV + visual contact sheets.</td></tr>
+            <tr><td><code>npm run test:bench-server</code></td><td><b>Measurement integrity (40 tests).</b> Verifies OS probe parsers (macOS/Linux/Windows), time-weighted stats, overlap/orphan/phantom session handling, Windows stale-GPU masking, and localhost-only security.</td></tr>
+            <tr><td><code>npm run test:regress</code></td><td><b>Correctness regressions (66 tests).</b> Covers fractional audio tails, stream-copy guards, truncation verification, AAC native vs WASM switching, hidden-tab detection, failed-write cleanup, 33 editor/render tests, and report generation.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="bm-flags">5. CLI Flags</h2>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Flag</th><th>Default</th><th>Purpose</th></tr></thead>
           <tbody>
             <tr><td><code>--check</code></td><td>off</td><td>Run machine checks only (OS, browsers, GPU source, power, permissions)</td></tr>
             <tr><td><code>--power</code></td><td>off</td><td>Enable watts via <code>sudo</code> (<code>powermetrics</code> on macOS, RAPL on Linux); fails fast if a non-power server is already running</td></tr>
+            <tr><td><code>--comments "&lt;text&gt;"</code></td><td>none</td><td>Attach a note to the run (shown in Markdown Setup, JSON, and as the Playwright group title in the Export Monitor)</td></tr>
             <tr><td><code>--scenario &lt;ids&gt;</code></td><td>all 22</td><td>Comma-separated scenario IDs (exits 2 with valid list if unknown)</td></tr>
             <tr><td><code>--browsers &lt;list&gt;</code></td><td><code>all</code></td><td><code>all</code>, <code>chrome</code>, <code>firefox</code>, <code>webkit</code>, <code>edge</code>, <code>chromium</code></td></tr>
             <tr><td><code>--runs N</code> / <code>--warmup N</code></td><td><code>3</code> / <code>1</code></td><td>Measured runs and unrecorded warm-ups per scenario</td></tr>
@@ -551,7 +574,14 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('#lightbox').classList.remove('on')
 })
 $('#search').addEventListener('input', (e) => filterCurrentPage(e.target.value))
-if (location.protocol === 'file:') $('#dash-link').href = 'http://127.0.0.1:5199/'
+if (location.protocol === 'file:') {
+  $('#dash-link').href = 'http://127.0.0.1:5199/'
+  $('#editor-link').href = 'http://127.0.0.1:5173/'
+} else if (location.port !== '5199') {
+  // Served from Vite (editor dev/preview)
+  $('#editor-link').href = '/'
+  $('#dash-link').href = 'http://127.0.0.1:5199/'
+}
 
 window.addEventListener('hashchange', () => {
   const h = location.hash.slice(1)

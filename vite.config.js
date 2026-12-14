@@ -1,5 +1,10 @@
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
+
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 
 // Cross-origin isolation is required so the Mediabunny extension WASM can use
 // shared-memory threads (SharedArrayBuffer). Without it the benchmarks are skewed.
@@ -64,8 +69,40 @@ function benchApiBridge() {
   }
 }
 
+/** Serves docs/index.html and docs/assets/*.png at /docs/ in both dev and preview modes. */
+function serveDocs() {
+  const handler = (req, res, next) => {
+    const p = (req.url ?? '').split('?')[0]
+    if (p === '/docs') {
+      res.statusCode = 302
+      res.setHeader('location', '/docs/')
+      return res.end()
+    }
+    if (p === '/docs/' || p === '/docs/index.html') {
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      return res.end(readFileSync(path.join(ROOT_DIR, 'docs', 'index.html')))
+    }
+    const m = /^\/docs\/assets\/([\w.-]+\.png)$/.exec(p)
+    if (m) {
+      try {
+        res.setHeader('content-type', 'image/png')
+        return res.end(readFileSync(path.join(ROOT_DIR, 'docs', 'assets', m[1])))
+      } catch {
+        res.statusCode = 404
+        return res.end()
+      }
+    }
+    next()
+  }
+  return {
+    name: 'serve-docs',
+    configureServer: (server) => void server.middlewares.use(handler),
+    configurePreviewServer: (server) => void server.middlewares.use(handler),
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), isolationOnEveryResponse(), benchApiBridge()],
+  plugins: [react(), isolationOnEveryResponse(), benchApiBridge(), serveDocs()],
   // Listen on the IPv4 loopback, not the NAME "localhost": on machines where localhost resolves to something else
   // (seen: an /etc/hosts or DNS entry pointing it at a public address) Vite fails with EADDRNOTAVAIL.
   // `npm run dev -- --host` still opens it to the network when you want that.
