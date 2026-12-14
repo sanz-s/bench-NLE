@@ -519,8 +519,25 @@ function attachZoom(cv, z) {
       drawChart(cv, c.opts)
     }
   })
+  let clickTimer = null
+  const openSegAt = (clientX) => {
+    const seg = segmentAt(cv._chart?.opts?.segments, tAt(clientX))
+    if (!seg || seg.isGap || !seg.id) return
+    const go = () => {
+      if (maximizedChart) toggleMaximizeChart(null)
+      $('#tip').style.display = 'none'
+      openDetail(seg.id)
+    }
+    // when zoomed in, wait briefly so double-click can still reset zoom without navigating away
+    if (cv._zoom?.t1 != null) {
+      clearTimeout(clickTimer)
+      clickTimer = setTimeout(go, 220)
+    } else go()
+  }
   const end = (e) => {
+    let clicked = false
     if (cv._pan) {
+      clicked = Math.abs(e.clientX - cv._pan.x) < 4
       cv._pan = null
       cv.classList.remove('panning')
     }
@@ -528,12 +545,19 @@ function attachZoom(cv, z) {
       const b = cv._brush
       cv._brush = null
       if (Math.abs(e.clientX - b.x) >= 6) setView(cv._zoom, Math.min(b.a, b.b), Math.max(b.a, b.b))
-      else if (cv._chart) drawChart(cv, cv._chart.opts)
+      else {
+        clicked = true
+        if (cv._chart) drawChart(cv, cv._chart.opts)
+      }
     }
+    if (clicked && e.type === 'pointerup') openSegAt(e.clientX)
   }
   cv.addEventListener('pointerup', end)
   cv.addEventListener('pointercancel', end)
-  cv.addEventListener('dblclick', () => setView(cv._zoom, 0, Infinity))
+  cv.addEventListener('dblclick', () => {
+    clearTimeout(clickTimer)
+    setView(cv._zoom, 0, Infinity)
+  })
 }
 
 function roundTop(ctx, x, y, w, h, r) {
