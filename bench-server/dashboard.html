@@ -574,6 +574,15 @@ function drawCrosshair(cv) {
   }
 }
 
+function setGroupHover(cv, t) {
+  const scope = cv._zoom?.root ?? cv.closest('.charts') ?? cv.parentElement
+  const canvases = scope ? scope.querySelectorAll('canvas') : [cv]
+  for (const other of canvases) {
+    other._hoverT = t
+    if (other._chart) drawChart(other, other._chart.opts)
+  }
+}
+
 function attachHover(cv, format) {
   if (cv._hoverBound) return
   cv._hoverBound = true
@@ -585,21 +594,23 @@ function attachHover(cv, format) {
     const px = e.clientX - r.left
     if (cv._pan || cv._brush) return
     if (px < c.L || px > r.width - c.R) return leave()
-    cv._hoverT = c.t0 + ((px - c.L) / c.pw) * c.span
-    drawChart(cv, c.opts)
-    const directSeg = segmentAt(c.opts.segments, cv._hoverT)
+    const hoverT = c.t0 + ((px - c.L) / c.pw) * c.span
+    setGroupHover(cv, hoverT)
+    const directSeg = segmentAt(c.opts.segments, hoverT)
     if (directSeg?.isGap) {
-      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s · idle between runs</div>`
+      const dtS = (Math.max(0, hoverT - directSeg.start) / 1000).toFixed(1)
+      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(hoverT / 1000).toFixed(1)} s · dt = ${dtS} s · idle between runs</div>`
     } else {
       let snappedT = null
       const rows = c.opts.series.map((s) => {
         const pts = s.points.filter((q) => q.v != null)
-        const p = s.kind === 'bar' ? pts.find((q) => cv._hoverT <= q.t && cv._hoverT > q.t - s.barWidthMs) ?? { v: 0, t: cv._hoverT } : nearest(pts, cv._hoverT)
+        const p = s.kind === 'bar' ? pts.find((q) => hoverT <= q.t && hoverT > q.t - s.barWidthMs) ?? { v: 0, t: hoverT } : nearest(pts, hoverT)
         if (p && snappedT == null && s.kind !== 'bar') snappedT = p.t
         return p ? `<div class="row"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <b>${format(p.v, s)}</b></div>` : ''
       }).join('')
       const seg = directSeg ?? segmentAt(c.opts.segments, snappedT)
-      tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s</div>${rows}`
+      const dtHtml = seg ? ` · dt = ${(Math.max(0, hoverT - seg.start) / 1000).toFixed(1)} s` : ''
+      tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(hoverT / 1000).toFixed(1)} s${dtHtml}</div>${rows}`
     }
     tip.style.display = 'block'
     const tw = tip.offsetWidth
@@ -607,9 +618,8 @@ function attachHover(cv, format) {
     tip.style.top = `${e.clientY + window.scrollY - 10}px`
   })
   const leave = () => {
-    cv._hoverT = null
     tip.style.display = 'none'
-    if (cv._chart) drawChart(cv, cv._chart.opts)
+    setGroupHover(cv, null)
   }
   cv.addEventListener('pointerleave', leave)
 }
