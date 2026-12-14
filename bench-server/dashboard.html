@@ -155,6 +155,13 @@
   .stages { padding: 4px 14px 14px; }
   .stackbar { display: flex; gap: 2px; height: 22px; border-radius: 4px; overflow: hidden; margin: 6px 0 8px; background: var(--surface); }
   .stackbar > div { min-width: 2px; }
+  .mini-stacks { display: flex; flex-direction: column; gap: 4px; min-width: 170px; }
+  .mini-stack-row { display: flex; align-items: center; gap: 6px; }
+  .mini-stack-track { flex: 1; height: 9px; background: rgba(255, 255, 255, 0.04); border-radius: 3px; overflow: hidden; }
+  .mini-stack { display: flex; gap: 1px; height: 100%; border-radius: 3px; overflow: hidden; }
+  .mini-stack > div { min-width: 2px; height: 100%; }
+  table.res tr.cmp-sep td { background: var(--panel-2); color: var(--text-3); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 11px; border-top: 2px solid var(--line-2); border-bottom: 1px solid var(--line); cursor: default; }
+  table.res tr.cmp-sep:first-child td { border-top: 0; }
   .stage-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
   .stage-legend span { display: inline-flex; gap: 6px; align-items: center; }
   .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0 24px; padding: 0 14px 14px; font-size: 13.5px; }
@@ -1418,12 +1425,12 @@ async function openCompareGroups(groupKeys) {
         const sc = m ? m[1] : raw
         const idx = m ? Number(m[2]) : 1
         if (!bySc.has(sc)) bySc.set(sc, [])
-        bySc.get(sc).push({ idx, ms: r.report.derived?.conversionMs })
+        bySc.get(sc).push({ idx, ms: r.report.derived?.conversionMs, rec: r })
       }
       const scMedians = new Map()
       for (const [sc, list] of bySc) {
         const measured = list.filter((x) => x.idx > 0 && x.ms != null)
-        const use = (measured.length ? measured : list.filter((x) => x.ms != null)).map((x) => x.ms).sort((a, b) => a - b)
+        const use = (measured.length ? measured : list.filter((x) => x.ms != null)).sort((a, b) => a.ms - b.ms)
         if (use.length) scMedians.set(sc, use[Math.floor((use.length - 1) / 2)])
       }
       const title = g.comment ? `${g.comment} (${fmtTime(g.earliestAt)})` : `Playwright run · ${fmtTime(g.earliestAt)}`
@@ -1460,6 +1467,74 @@ async function openCompareGroups(groupKeys) {
     return `<td class="num ${cls}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</td>`
   }
 
+  const CHILD_PALETTE = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8']
+  const scColor = new Map(allScenarios.map((sc, i) => [sc, `var(${CHILD_PALETTE[i % CHILD_PALETTE.length]})`]))
+  const batchSums = batches.map((b) => allScenarios.reduce((a, sc) => a + (b.scMedians.get(sc)?.ms ?? 0), 0))
+  const maxBatchSum = Math.max(...batchSums, 1)
+  const stackedChildrenHtml = allScenarios.length
+    ? `<div class="stages" style="padding-top: 2px">
+        <div class="small muted">Children running time (stacked by scenario)</div>
+        ${batches
+          .map((b, i) => {
+            const sum = batchSums[i]
+            const wPct = Math.max(2, (sum / maxBatchSum) * 100)
+            const segs = allScenarios
+              .map((sc) => ({ sc, ms: b.scMedians.get(sc)?.ms ?? 0 }))
+              .filter((x) => x.ms > 0)
+            return `<div class="hbar" style="grid-template-columns: 22px 1fr 78px; margin: 7px 0">
+              <span class="num-chip" style="background:${color(i)}">${i + 1}</span>
+              <div class="track" style="height: 20px; border-radius: 4px; overflow: hidden">
+                <div class="mini-stack" style="width:${wPct}%; height: 100%">${segs
+                  .map((x) => `<div style="flex:${x.ms};background:${scColor.get(x.sc)}" title="Run ${i + 1} · ${esc(x.sc)}: ${fmtMs(x.ms)}"></div>`)
+                  .join('')}</div>
+              </div>
+              <span class="val">${fmtMs(sum)}</span>
+            </div>`
+          })
+          .join('')}
+        <div class="stage-legend">${allScenarios
+          .map((sc) => `<span><i class="swatch" style="background:${scColor.get(sc)}"></i>${esc(sc)}</span>`)
+          .join('')}</div>
+      </div>`
+    : ''
+  const renderMiniBars = (entries) => {
+    const maxMs = Math.max(...entries.map((e) => e?.ms ?? 0), 1)
+    return `<div class="mini-stacks">${entries
+      .map((e, i) => {
+        if (!e) return ''
+        const wPct = Math.max(3, (e.ms / maxMs) * 100)
+        return `<div class="mini-stack-row"><span class="num-chip" style="background:${color(i)};width:15px;height:15px;font-size:9.5px">${i + 1}</span><div class="mini-stack-track"><div style="width:${wPct}%;height:100%;background:${color(i)};border-radius:3px" title="Run ${i + 1}: ${fmtMs(e.ms)}"></div></div></div>`
+      })
+      .join('')}</div>`
+  }
+  const scCategory = (sc) => {
+    const id = sc.includes(' · ') ? sc.split(' · ').slice(1).join(' · ') : sc
+    if (/^conv-/i.test(id)) return 'conv'
+    if (/^pipe-/i.test(id)) return 'pipe'
+    if (/^export-/i.test(id)) return 'export'
+    return 'other'
+  }
+  const CAT_ORDER = [
+    ['conv', 'Conversions (conv)'],
+    ['pipe', 'Manual pipeline (pipe)'],
+    ['export', 'Timeline exports (export)'],
+    ['other', 'Other'],
+  ]
+  const colSpan = 2 + batches.length + (showDelta ? 1 : 0)
+  const scenarioRowsHtml = CAT_ORDER.map(([cat, label]) => {
+    const list = allScenarios.filter((sc) => scCategory(sc) === cat)
+    if (!list.length) return ''
+    const sep = `<tr class="cmp-sep"><td colspan="${colSpan}">${label}</td></tr>`
+    const body = list
+      .map((sc) => {
+        const entries = batches.map((b) => b.scMedians.get(sc) ?? null)
+        const vs = entries.map((e) => e?.ms ?? null)
+        return `<tr><td>${esc(sc)}</td><td>${renderMiniBars(entries)}</td>${vs.map((v) => `<td class="num">${fmtMs(v)}</td>`).join('')}${showDelta ? deltaCell(vs[0], vs[1]) : ''}</tr>`
+      })
+      .join('')
+    return sep + body
+  }).join('')
+
   el.innerHTML = `
     <div class="detail-head"><span class="title">Compare ${batches.length} Playwright runs</span><div class="spacer"></div><button type="button" class="btn" id="close-detail">Close</button></div>
     <div class="run-key" style="padding-top:10px">${batches
@@ -1474,12 +1549,8 @@ async function openCompareGroups(groupKeys) {
           .join('')}</div>`
       })
       .join('')}</div>
-    ${allScenarios.length ? `<div class="table-wrap" style="margin: 0 14px 14px; border: 1px solid var(--line); border-radius: 8px;"><table class="res"><thead><tr><th>Scenario (median conversion)</th>${batches.map((_, i) => `<th class="num"><span class="num-chip" style="background:${color(i)}">${i + 1}</span></th>`).join('')}${showDelta ? '<th class="num">Δ (2 vs 1)</th>' : ''}</tr></thead><tbody>${allScenarios
-      .map((sc) => {
-        const vs = batches.map((b) => b.scMedians.get(sc) ?? null)
-        return `<tr><td>${esc(sc)}</td>${vs.map((v) => `<td class="num">${fmtMs(v)}</td>`).join('')}${showDelta ? deltaCell(vs[0], vs[1]) : ''}</tr>`
-      })
-      .join('')}</tbody></table></div>` : ''}
+    ${stackedChildrenHtml}
+    ${allScenarios.length ? `<div class="table-wrap" style="margin: 0 14px 14px; border: 1px solid var(--line); border-radius: 8px;"><table class="res"><thead><tr><th>Scenario (median conversion)</th><th>Running time</th>${batches.map((_, i) => `<th class="num"><span class="num-chip" style="background:${color(i)}">${i + 1}</span></th>`).join('')}${showDelta ? '<th class="num">Δ (2 vs 1)</th>' : ''}</tr></thead><tbody>${scenarioRowsHtml}</tbody></table></div>` : ''}
     <div class="charts" id="cmp-charts">${zoomBarHTML()}
       <div class="chart"><div class="chart-head"><span class="chart-title">GPU over active time (silent gaps hidden)</span><span class="legend">${batches.map((_, i) => `<span><i class="swatch" style="background:${color(i)}"></i>${i + 1}</span>`).join('')}</span></div><canvas data-c="gpu"></canvas></div>
       <div class="chart"><div class="chart-head"><span class="chart-title">System CPU over active time (silent gaps hidden)</span><span class="legend">${batches.map((_, i) => `<span><i class="swatch" style="background:${color(i)}"></i>${i + 1}</span>`).join('')}</span></div><canvas data-c="cpu"></canvas></div>
