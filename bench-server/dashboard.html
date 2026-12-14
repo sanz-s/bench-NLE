@@ -298,16 +298,17 @@ function drawChart(cv, opts) {
     ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(w - R, yy); ctx.stroke()
     ctx.fillText(`${+v.toFixed(v < 10 && v % 1 ? 1 : 0)}${opts.unit ?? ''}`, L - 6, yy)
   }
-  // x labels (seconds)
+  // x labels (seconds; mapped back to true wall-clock time when silent gaps are hidden)
   ctx.textAlign = 'center'
   ctx.textBaseline = 'top'
   const stepS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].find((s) => ((s * 1000) / span) * pw >= 55) ?? 3600
   const dec = stepS < 1 ? 1 : 0
   for (let k = Math.ceil(t0 / 1000 / stepS - 1e-9); k * stepS * 1000 <= t1 + 1; k++) {
-    const sec = k * stepS
-    const xx = x(sec * 1000)
+    const plotMs = k * stepS * 1000
+    const xx = x(plotMs)
     if (xx < L - 1 || xx > w - R + 1) continue
-    ctx.fillText(`${sec.toFixed(dec)}s`, xx, T + ph + 6)
+    const labelMs = opts.timeMap ? opts.timeMap(plotMs) : plotMs
+    ctx.fillText(`${(labelMs / 1000).toFixed(dec)}s`, xx, T + ph + 6)
   }
   // series + vertical run separators (clipped to the plot)
   ctx.save()
@@ -621,10 +622,11 @@ function attachHover(cv, format) {
     if (px < c.L || px > r.width - c.R) return leave()
     const hoverT = c.t0 + ((px - c.L) / c.pw) * c.span
     setGroupHover(cv, hoverT)
+    const realT = c.opts.timeMap ? c.opts.timeMap(hoverT) : hoverT
     const directSeg = segmentAt(c.opts.segments, hoverT)
     if (directSeg?.isGap) {
       const dtS = (Math.max(0, hoverT - directSeg.start) / 1000).toFixed(1)
-      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(hoverT / 1000).toFixed(1)} s · dt = ${dtS} s · idle between runs</div>`
+      tip.innerHTML = `<div class="tip-run">${esc(directSeg.label)}</div><div class="muted small">t = ${(realT / 1000).toFixed(1)} s · dt = ${dtS} s · idle between runs</div>`
     } else {
       let snappedT = null
       const rows = c.opts.series.map((s) => {
@@ -635,7 +637,7 @@ function attachHover(cv, format) {
       }).join('')
       const seg = directSeg ?? segmentAt(c.opts.segments, snappedT)
       const dtHtml = seg ? ` · dt = ${(Math.max(0, hoverT - seg.start) / 1000).toFixed(1)} s` : ''
-      tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(hoverT / 1000).toFixed(1)} s${dtHtml}</div>${rows}`
+      tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(realT / 1000).toFixed(1)} s${dtHtml}</div>${rows}`
     }
     tip.style.display = 'block'
     const tw = tip.offsetWidth
@@ -747,13 +749,14 @@ function renderSeriesCharts(root, series, tMax, labels = {}) {
   const pt = (key, scale = 1) => S.map((s) => ({ t: s.t, v: s[key] == null ? null : s[key] * scale }))
   const cv = (k) => root.querySelector(`canvas[data-c="${k}"]`)
   const segs = labels.segments ?? null
-  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', segments: segs, series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
-  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', segments: segs, series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
-  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', segments: segs, series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
+  const timeMap = labels.timeMap ?? null
+  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', segments: segs, timeMap, series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
+  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', segments: segs, timeMap, series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
+  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', segments: segs, timeMap, series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
   // Real footprint when the server measured it (phys_footprint / PSS / private bytes); RSS (over-counts shared memory) otherwise.
   const hasFp = S.some((s) => s.footprintMB != null)
   root.querySelector('[data-l="mem"]').textContent = hasFp ? 'browser processes, real footprint' : 'all browser processes (RSS, over-counts shared memory)'
-  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', segments: segs, series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
+  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', segments: segs, timeMap, series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
   redrawGroup(zoomGroup(root)) // range label (charts are already drawn)
 }
 
@@ -847,6 +850,7 @@ let kindFilter = 'all'
 let selected = [] // ids in selection order (compare colors follow this order)
 let openId = null
 let openGroupKey = null
+let hideSilent = false
 const openGroups = new Set()
 let currentGroups = new Map() // groupKey → { key, rows, latestAt, ... }
 let sort = { key: 'savedAt', dir: -1 }
@@ -1194,6 +1198,53 @@ async function openDetail(id) {
 }
 
 // ---------------------------------------------------------------- combined Playwright run view
+function buildGroupTimeline(full, compact) {
+  const t0 = full[0]?.meta?.startedAt ?? 0
+  const samples = []
+  const mainThread = []
+  const segments = []
+  let lastT = null
+  let prevSegEnd = null
+  let cursor = 0
+  for (const rec of full) {
+    const wallOff = (rec.meta.startedAt || t0) - t0
+    const sList = rec.series?.samples ?? []
+    const runDur = Math.max(sList.at(-1)?.t ?? 0, (rec.meta.endedAt || rec.meta.startedAt || t0) - (rec.meta.startedAt || t0), 200)
+    const off = compact ? cursor : wallOff
+    const segEnd = off + runDur
+    if (!compact && prevSegEnd != null && off - prevSegEnd >= 500) {
+      segments.push({ start: prevSegEnd, end: off, wallStart: prevSegEnd, label: `Sleep / cooldown (${fmtMs(off - prevSegEnd)})`, isGap: true })
+    }
+    segments.push({ start: off, end: segEnd, wallStart: wallOff, label: rec.report.label, id: rec.id })
+    prevSegEnd = segEnd
+    // insert a null break between jobs so lines don't bridge across gaps or adjacent runs
+    if (lastT != null && sList.length && (compact || off + sList[0].t - lastT > 1500)) {
+      samples.push({ t: compact ? off - 0.5 : lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
+    }
+    for (const s of sList) {
+      const t = off + s.t
+      samples.push({ ...s, t })
+      lastT = t
+    }
+    for (const m of rec.series?.mainThread ?? []) mainThread.push({ ...m, t: off + m.t })
+    if (compact) cursor = segEnd + 1
+  }
+  const chartSpanMs = compact
+    ? Math.max(1000, cursor)
+    : Math.max(1000, ...full.map((r) => (r.meta.endedAt || r.meta.startedAt || t0) - t0), lastT ?? 0)
+  // map compressed plot time back to the exact real wall-clock timestamp of that run
+  const timeMap = compact
+    ? (plotT) => {
+        for (const seg of segments) {
+          if (plotT >= seg.start && plotT <= seg.end) return seg.wallStart + (plotT - seg.start)
+        }
+        const last = segments.at(-1)
+        return last ? last.wallStart + (last.end - last.start) : plotT
+      }
+    : null
+  return { samples, mainThread, segments, chartSpanMs, timeMap }
+}
+
 async function openGroupDetail(groupKey) {
   const g = currentGroups.get(groupKey)
   if (!g) return
@@ -1207,36 +1258,7 @@ async function openGroupDetail(groupKey) {
     (a, b) => (a.meta.startedAt || 0) - (b.meta.startedAt || 0),
   )
   const t0 = full[0]?.meta?.startedAt ?? 0
-  const samples = []
-  const mainThread = []
-  const segments = []
-  let lastT = null
-  let prevSegEnd = null
-  for (const rec of full) {
-    const off = (rec.meta.startedAt || t0) - t0
-    const sList = rec.series?.samples ?? []
-    const segEnd = Math.max(off + (sList.at(-1)?.t ?? 0), (rec.meta.endedAt || rec.meta.startedAt || t0) - t0)
-    if (prevSegEnd != null && off - prevSegEnd >= 500) {
-      segments.push({ start: prevSegEnd, end: off, label: `Sleep / cooldown (${fmtMs(off - prevSegEnd)})`, isGap: true })
-    }
-    segments.push({ start: off, end: segEnd, label: rec.report.label, id: rec.id })
-    prevSegEnd = segEnd
-    // insert a null break between jobs so lines don't bridge across cooldown gaps
-    if (lastT != null && sList.length && off + sList[0].t - lastT > 1500) {
-      samples.push({ t: lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
-    }
-    for (const s of sList) {
-      const t = off + s.t
-      samples.push({ ...s, t })
-      lastT = t
-    }
-    for (const m of rec.series?.mainThread ?? []) mainThread.push({ ...m, t: off + m.t })
-  }
-  const spanMs = Math.max(
-    1000,
-    ...full.map((r) => ((r.meta.endedAt || r.meta.startedAt || t0) - t0)),
-    lastT ?? 0,
-  )
+  const spanMs = Math.max(1000, ...full.map((r) => (r.meta.endedAt || r.meta.startedAt || t0) - t0))
   const totalConvMs = full.reduce((a, r) => a + (r.report.derived?.conversionMs || 0), 0)
   const maxConv = Math.max(...full.map((r) => r.report.derived?.conversionMs || 0), 1)
   const peakFp = Math.max(...full.map((r) => r.report.system?.browserFootprintMB?.max ?? 0), 0)
@@ -1257,6 +1279,7 @@ async function openGroupDetail(groupKey) {
       <span class="badge">${esc(g.browsers.join(', '))}</span>
       <span class="badge ${g.okCount === full.length ? 'ok' : 'warn'}">${g.okCount}/${full.length} verified</span>
       <div class="spacer"></div>
+      <label class="check"><input type="checkbox" id="hide-silent" ${hideSilent ? 'checked' : ''} /> Hide silent gaps</label>
       <button type="button" class="btn" id="toggle-group-children">${openGroups.has(groupKey) ? 'Hide' : 'Show'} children</button>
       <button type="button" class="btn" id="close-detail">Close</button>
     </div>
@@ -1298,7 +1321,21 @@ async function openGroupDetail(groupKey) {
     renderTable()
   }
   el.querySelectorAll('[data-open-child]').forEach((row) => row.addEventListener('click', () => openDetail(row.dataset.openChild)))
-  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, spanMs, { gpuSource: gpuSrc, browser: browserLbl, segments })
+  const drawCombined = () => {
+    const tl = buildGroupTimeline(full, hideSilent)
+    const root = $('#detail-charts')
+    if (root._zoom) {
+      root._zoom.t0 = 0
+      root._zoom.t1 = null
+      root._zoom.tMax = tl.chartSpanMs
+    }
+    renderSeriesCharts(root, { samples: tl.samples, mainThread: tl.mainThread }, tl.chartSpanMs, { gpuSource: gpuSrc, browser: browserLbl, segments: tl.segments, timeMap: tl.timeMap })
+  }
+  $('#hide-silent').onchange = (e) => {
+    hideSilent = e.target.checked
+    drawCombined()
+  }
+  drawCombined()
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
