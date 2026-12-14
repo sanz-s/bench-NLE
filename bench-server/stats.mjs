@@ -72,3 +72,12 @@ export function expiredSessions(sessions, now, timeoutMs) {
   for (const [id, s] of sessions) if (!s.end && now - (s.lastSeen ?? s.start) > timeoutMs) out.push(id)
   return out
 }
+
+/**
+ * On Windows, Get-Counter takes ~1.2 s per read; a reading captured before `sessionStart` belongs to cooldown or a
+ * prior job, not this session. Null out its GPU fields so short Windows jobs never inherit stale GPU numbers.
+ */
+export function maskStaleGpuSample(entry, { platform, gpuAt, sessionStart }) {
+  if (platform !== 'win32' || !(gpuAt > 0) || gpuAt >= sessionStart) return entry
+  return { ...entry, gpuDevicePct: null, gpuRendererPct: null, gpuEncoderPct: null, gpuDecoderPct: null, gpuBrowserPct: null, gpuBrowserEncoderPct: null }
+}

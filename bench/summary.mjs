@@ -44,12 +44,53 @@ export const runPassed = (row) => failureReason(row) === null
 export function summarizeScenario(rows) {
   const passed = rows.filter(runPassed)
   const failed = rows.filter((r) => !runPassed(r))
+  let med = null
+  if (passed.length) {
+    med = { ...medianRow(passed), run: 'median' }
+    const times = passed.map((r) => r.conversionMs).filter((x) => typeof x === 'number' && Number.isFinite(x))
+    if (times.length > 1 && med.conversionMs > 0) {
+      med.minMs = Math.min(...times)
+      med.maxMs = Math.max(...times)
+      med.spreadPct = Math.round(((med.maxMs - med.minMs) / med.conversionMs) * 100)
+    } else {
+      med.spreadPct = null
+    }
+  }
   return {
-    median: passed.length ? { ...medianRow(passed), run: 'median' } : null,
+    median: med,
     runs: rows.length,
     passed: passed.length,
     failed: failed.length,
     firstFailure: failed[0] ? failureReason(failed[0]) : null,
+  }
+}
+
+/**
+ * Worst-case power and thermal conditions across all runs in a suite (not just the first run, so mid-suite
+ * throttling or unplugging AC is never hidden in the Setup table).
+ */
+export function aggregateConditions(reports) {
+  const conds = reports.map((r) => r?.system?.conditions).filter(Boolean)
+  if (!conds.length) return null
+  const sources = [...new Set(conds.map((c) => c.powerSource).filter(Boolean))]
+  const powerSource = sources.length > 1 ? sources.join(' → ') : (sources[0] ?? null)
+  const nums = (k) => conds.map((c) => c[k]).filter((v) => typeof v === 'number' && Number.isFinite(v))
+  const warn = (k) => {
+    const levels = conds.map((c) => c[k]).filter((v) => typeof v === 'number' && Number.isFinite(v))
+    if (levels.length) return Math.max(...levels)
+    return conds.some((c) => c[k] === 'none') ? 'none' : null
+  }
+  const batts = nums('batteryPct')
+  const limits = nums('cpuSpeedLimitPct')
+  const temps = nums('maxTempC')
+  return {
+    powerSource,
+    batteryPct: batts.length ? Math.min(...batts) : null,
+    lowPowerMode: conds.some((c) => c.lowPowerMode === true) ? true : conds.some((c) => c.lowPowerMode === false) ? false : null,
+    thermalWarning: warn('thermalWarning'),
+    performanceWarning: warn('performanceWarning'),
+    cpuSpeedLimitPct: limits.length ? Math.min(...limits) : null,
+    maxTempC: temps.length ? Math.max(...temps) : null,
   }
 }
 

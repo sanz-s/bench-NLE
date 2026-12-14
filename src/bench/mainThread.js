@@ -32,7 +32,11 @@ function inWindow(list, a, b) {
   return list.filter((t) => t.start + t.duration > a && t.start < b)
 }
 
-/** Starts tracking; call the returned function when the job ends. */
+/**
+ * Starts tracking; call the returned function when the job ends.
+ * Pass `drainMs > 0` to wait for trailing PerformanceObserver entries after freezing the `[start, end]` window
+ * (returns a Promise when `drainMs > 0`, or the stats object synchronously when `0`).
+ */
 export function startMainThreadWindow() {
   installMainThreadObservers()
   const start = performance.now()
@@ -41,21 +45,23 @@ export function startMainThreadWindow() {
   let running = true
   const tick = (t) => {
     if (!running) return
-    deltas.push(t - last)
+    deltas.push(Math.max(0, t - last))
     last = t
     requestAnimationFrame(tick)
   }
   const raf = typeof requestAnimationFrame === 'function'
   if (raf) requestAnimationFrame(tick)
 
-  return () => {
-    running = false
-    const end = performance.now()
+  const collect = (end) => {
     const lt = inWindow(longTasks, start, end)
-    const total = lt.reduce((s, t) => s + t.duration, 0)
-    const tbt = lt.reduce((s, t) => s + Math.max(0, t.duration - 50), 0)
+    // clamp each overlapping long task to [start, end] so pre/post-job tasks straddling the boundary don't pollute stats
+    const overlaps = lt.map((t) => Math.max(0, Math.min(t.start + t.duration, end) - Math.max(t.start, start)))
+    const total = overlaps.reduce((s, d) => s + d, 0)
+    const tbt = overlaps.reduce((s, d) => s + Math.max(0, d - 50), 0)
     const lf = inWindow(loafs, start, end)
-    const sorted = [...deltas].sort((a, b) => a - b)
+    const trailingGap = raf ? Math.max(0, end - last) : 0
+    const allDeltas = trailingGap > 50 ? [...deltas, trailingGap] : deltas
+    const sorted = [...allDeltas].sort((a, b) => a - b)
     const supported = (PerformanceObserver.supportedEntryTypes ?? []).includes('longtask')
     // Without the Long Tasks API (Firefox, WebKit) these are unknown, not 0: report null so nothing reads "TBT 0"
     const lt0 = (v) => (supported ? v : null)
@@ -63,17 +69,24 @@ export function startMainThreadWindow() {
       windowMs: end - start,
       longTaskSupported: supported,
       longTasks: lt0(lt.length),
-      longestTaskMs: lt0(lt.reduce((m, t) => Math.max(m, t.duration), 0)),
+      longestTaskMs: lt0(overlaps.reduce((m, d) => Math.max(m, d), 0)),
       longTaskTotalMs: lt0(total),
       tbtMs: lt0(tbt),
       blockedPct: lt0(end > start ? (Math.min(total, end - start) / (end - start)) * 100 : 0),
       loafCount: (PerformanceObserver.supportedEntryTypes ?? []).includes('long-animation-frame') ? lf.length : null,
       loafBlockingMs: (PerformanceObserver.supportedEntryTypes ?? []).includes('long-animation-frame') ? lf.reduce((s, t) => s + (t.blocking ?? 0), 0) : null,
       rafFrames: deltas.length,
-      rafGapsOver50ms: deltas.filter((d) => d > 50).length,
+      rafGapsOver50ms: allDeltas.filter((d) => d > 50).length,
       rafP95Ms: sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : null,
       rafMaxMs: sorted.length ? sorted[sorted.length - 1] : null,
     }
+  }
+
+  return (drainMs = 0) => {
+    running = false
+    const end = performance.now()
+    if (drainMs > 0) return new Promise((r) => setTimeout(() => r(collect(end)), drainMs))
+    return collect(end)
   }
 }
 

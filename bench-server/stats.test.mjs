@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { expiredSessions, isPhantomSession, overlapSummary, phantomSessions, stat } from './stats.mjs'
+import { expiredSessions, isPhantomSession, maskStaleGpuSample, overlapSummary, phantomSessions, stat } from './stats.mjs'
 
 test('stat: unweighted when no weights are given', () => {
   assert.deepEqual(stat([10, 20, 30]), { avg: 20, p95: 30, max: 30 })
@@ -72,4 +72,15 @@ test('phantom sessions: never used by the page are dropped and never count as an
   assert.equal(overlapSummary(sess, now, (id) => isPhantomSession(sessions.get(id), now, 2_000)), null)
   sess.overlaps.set('real', { label: 'r', rootPid: 1, from: 90_000, to: null })
   assert.deepEqual(overlapSummary(sess, now, (id) => isPhantomSession(sessions.get(id), now, 2_000)).sessions.map((x) => x.id), ['real'])
+})
+
+test('maskStaleGpuSample: masks pre-job Windows GPU readings, keeps fresh or non-Windows samples', () => {
+  const sample = { cpuSystemPct: 40, gpuDevicePct: 80, gpuRendererPct: 75, gpuEncoderPct: 20, gpuDecoderPct: 10, gpuBrowserPct: 70, gpuBrowserEncoderPct: 15 }
+  const masked = maskStaleGpuSample(sample, { platform: 'win32', gpuAt: 1000, sessionStart: 1500 })
+  assert.equal(masked.cpuSystemPct, 40)
+  assert.equal(masked.gpuDevicePct, null)
+  assert.equal(masked.gpuBrowserPct, null)
+  assert.equal(masked.gpuBrowserEncoderPct, null)
+  assert.equal(maskStaleGpuSample(sample, { platform: 'win32', gpuAt: 1600, sessionStart: 1500 }), sample)
+  assert.equal(maskStaleGpuSample(sample, { platform: 'linux', gpuAt: 1000, sessionStart: 1500 }), sample)
 })

@@ -41,6 +41,7 @@ const SPEED_COLS = [
   { key: 'runIn', title: 'Run in' },
   { key: 'audioEncoderImpl', title: 'Audio encoder' },
   { key: 'conversionMs', title: 'Total ms', num: true },
+  { key: 'spreadPct', title: 'Spread %', num: true, fmt: (v) => (v == null ? null : `${v}%`) },
   { key: 'encodeWaitMs', title: 'Encode wait ms', num: true, fmt: (v) => v ?? 'pipelined' },
   { key: 'realtimeX', title: '× realtime', num: true },
   { key: 'pipelineFps', title: 'fps', num: true },
@@ -56,11 +57,12 @@ const LOAD_COLS = [
   { key: 'mtRafGaps50', title: 'Frames > 50 ms', num: true },
   { key: 'sysCpuAvg', title: 'CPU %', num: true },
   { key: 'browserCpuAvg', title: 'Browser CPU %', num: true },
+  { key: 'mediaEncoderCpuAvg', title: 'Media Enc CPU %', num: true },
   { key: 'gpuAvg', title: 'GPU %', num: true },
   { key: 'gpuBrowserAvg', title: 'Browser GPU %', num: true },
   { key: 'cpuPowerAvgW', title: 'CPU W', num: true },
   { key: 'gpuPowerAvgW', title: 'GPU W', num: true },
-  { key: 'browserRssMaxMB', title: 'Browser RSS MB', num: true },
+  { key: 'browserFootprintMaxMB', title: 'Browser Mem MB', num: true, fmt: (v, r) => v ?? r.browserRssMaxMB },
 ]
 
 const RUN_COLS = [
@@ -89,6 +91,7 @@ const MATRIX_COLS = [
 const LEGEND = [
   ['Passed', 'runs that finished, passed output verification, ran in a visible tab, did not overlap another job (the Problem column names it) and were not paused by the machine sleeping / runs'],
   ['Total ms', 'whole job time (conversion time). The summary shows the median run, picked by this column'],
+  ['Spread %', '(max − min) ÷ median across passing runs of this scenario; high spread flags throttling or bimodal runs'],
   ['Encode wait ms', 'time spent waiting on the encoder queue plus the final flush; "pipelined" for Mediabunny Conversion jobs, where it can’t be separated'],
   ['× realtime', 'media duration ÷ job time (2 = twice as fast as playback)'],
   ['fps', 'output frames ÷ job time'],
@@ -99,15 +102,17 @@ const LEGEND = [
   ['Frames > 50 ms', 'animation frames that took longer than 50 ms (visible UI jank)'],
   ['CPU %', 'whole-machine CPU, time-weighted average over the job (needs the bench-server)'],
   ['Browser CPU %', 'CPU of the benchmark browser’s processes (100 = one full core)'],
+  ['Media Enc CPU %', 'macOS VideoToolbox VTEncoderXPCService CPU % (100 = one core; catches out-of-process software fallback like WebKit HEVC)'],
   ['GPU %', 'GPU utilisation of the whole machine (busiest engine); the Setup table’s GPU source row says where it comes from, or why it is missing'],
   ['Browser GPU %', 'the benchmark browser’s own GPU share: Windows per-process GPU counters, Linux DRM fdinfo. macOS doesn’t expose it'],
   ['CPU W / GPU W', 'average power; only with --power (sudo)'],
+  ['Browser Mem MB', 'peak real memory footprint (macOS phys_footprint, Linux PSS, Windows private bytes), falling back to RSS when unavailable'],
   ['—', 'not measured. TBT and longest task need the Long Tasks API and Main-thread ms needs CDP: both Chromium only. Frames > 50 ms works in every engine, so use it to compare main-thread jank across engines'],
 ]
 
 const ENGINE_NOTES = [
   'Firefox and WebKit are Playwright’s own builds: Playwright can’t drive stock Firefox or Safari. WebKit is close to Safari (same engine and media stack on macOS) but is not Safari, so read it as “the WebKit engine”, not as Safari’s exact numbers.',
-  'Firefox has no native AAC encoder, so with `--aac auto` its AAC goes through the WASM encoder (see the Audio encoder column). The other engines use the browser’s own. Compare AAC jobs across engines with that in mind.',
+  'Firefox (all OSes) and Chrome on Linux have no native AAC WebCodecs encoder, so with `--aac auto` their AAC goes through the WASM encoder (see the Audio encoder column). macOS/Windows Chrome and WebKit use the browser’s own. Compare AAC jobs across engines and OSes with that in mind.',
   'Browser CPU % counts the browser’s process tree. Playwright’s WebKit on macOS runs its page, GPU and network work in services started by the system (`com.apple.WebKit.*.Development`); those are added in, and are shared if several Playwright WebKits run at once.',
   'Whether an encode used hardware or software is not reported by any browser; “Hardware” settings record what was requested.',
 ]

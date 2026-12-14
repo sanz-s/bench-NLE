@@ -64,7 +64,7 @@ export function sendReport(id, report) {
 }
 
 export function markSession(id, name) {
-  return call(`/sessions/${id}/mark`, { method: 'POST', body: JSON.stringify({ name }) })
+  return call(`/sessions/${id}/mark`, { method: 'POST', body: JSON.stringify({ name }) }, 4000)
 }
 
 export function stopSession(id) {

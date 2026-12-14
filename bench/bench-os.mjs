@@ -311,7 +311,12 @@ async function ensureServer() {
     log(`reusing the bench-server already running at ${SERVER_URL} (${running.platform}); it is left running afterwards`)
     if (!running.startedAt) log('⚠ that server predates this code (no startedAt in /health): restart it to get the current measurement fixes')
     else if (running.startedAt < serverSourceMtime()) log('⚠ that server was started before bench-server/ last changed: restart it to get the current code')
-    if (own.has('--power') && !running.powermetrics && process.platform === 'darwin') log('⚠ --power ignored: the running server has no powermetrics (restart it with sudo … --powermetrics)')
+    if (own.has('--power') && process.platform === 'darwin' && !running.powermetrics) {
+      fail(`--power was requested, but the bench-server already running at ${SERVER_URL} has no powermetrics. Stop it first so this command can start one with sudo, or run without --power.`)
+    }
+    if (own.has('--power') && process.platform === 'linux' && running.root !== true) {
+      fail(`--power was requested, but the bench-server already running at ${SERVER_URL} is not running as root (needed for RAPL). Stop it first so this command can start one with sudo, or run without --power.`)
+    }
     return
   }
   const script = path.join(root, 'bench-server', 'server.mjs')

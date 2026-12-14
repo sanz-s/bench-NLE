@@ -306,7 +306,6 @@ export async function runAndReport(job, opts) {
     audioCodec: job.settings.audioCodec,
     mediaDuration: job.kind === 'export' ? job.range.end - job.range.start : Math.min(job.trim.end, job.asset.info.duration) - job.trim.start,
   })
-  const stopMain = startMainThreadWindow()
   const stopStream = sessionId ? startMainThreadStream((b) => sendMainThread(sessionId, b)) : () => {}
   let lastSent = 0
   const userProgress = opts.onProgress
@@ -325,6 +324,7 @@ export async function runAndReport(job, opts) {
   const memProbe = startPageMemoryProbe(opts.pageMemory ?? pageMemPref)
   const stopVisibility = startVisibilityWatch()
   await gate('job-start', sessionId)
+  const stopMain = startMainThreadWindow()
   const wallStart = performance.now()
   let result = null
   let error
@@ -338,7 +338,8 @@ export async function runAndReport(job, opts) {
   }
   const wallMs = performance.now() - wallStart
   const visibility = stopVisibility()
-  const mainThread = stopMain()
+  // Freeze the [start, end] main-thread window now, then let trailing PerformanceObserver entries arrive in parallel
+  const mainThreadP = stopMain(150)
   stopStream()
   // The server takes its last CPU/GPU sample now and ignores later ones, so the tail (waiting for the last
   // main-thread bucket, verification, the report) never dilutes the job's averages.
@@ -346,7 +347,7 @@ export async function runAndReport(job, opts) {
   await gate('job-end', sessionId)
   // heap peak: stopped before verification, whose probe + decode would otherwise count as the job's memory
   const memory = await memProbe.stop()
-  if (sessionId) await new Promise((r) => setTimeout(r, 150)) // let the final main-thread bucket arrive
+  const mainThread = await mainThreadP
   const system = sessionId ? await stopSession(sessionId) : null
 
   let file = null

@@ -89,8 +89,13 @@ export function flattenReport(r) {
     gpuBrowserAvg: round(r.system?.gpuBrowserPct?.avg, 1),
     gpuPowerAvgW: round(r.system?.gpuPowerW?.avg, 2),
     cpuPowerAvgW: round(r.system?.cpuPowerW?.avg, 2),
+    mediaEncoderCpuAvg: round(r.system?.mediaEncoderCpuPct?.avg, 1),
+    mediaDecoderCpuAvg: round(r.system?.mediaDecoderCpuPct?.avg, 1),
+    browserFootprintMaxMB: round(r.system?.browserFootprintMB?.max),
+    browserGpuMemMaxMB: round(r.system?.browserGpuMemMB?.max),
     browserRssMaxMB: round(r.system?.browserRssMB?.max),
     tabHiddenMs: round(r.visibility?.hiddenMs),
+    sysSamples: r.system?.samples ?? null,
     sysWindowMs: round(r.system?.sampledMs),
     overlappingJobs: r.system?.overlap?.sessions?.length ?? null,
     // which jobs: e.g. a leftover session from an earlier run, or an export in another browser

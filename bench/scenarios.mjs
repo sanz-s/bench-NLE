@@ -8,12 +8,14 @@
  */
 
 export const FIXTURES = {
-  h264_1080p30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 1920, height: 1080, fps: 30, duration: 10 },
-  h264_4k30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 3840, height: 2160, fps: 30, duration: 5 },
-  matrix_small: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 640, height: 360, fps: 30, duration: 2 },
+  // Explicit bitrates keep generated fixtures comparable across OSes: QUALITY_HIGH uses constant-QP on macOS/Windows
+  // Chrome vs bitrate fallback on Linux Chrome, which made camera_1080p30 ~110 MB on Mac vs ~7 MB on Linux.
+  h264_1080p30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 1920, height: 1080, fps: 30, duration: 10, videoBitrate: 6_000_000, audioBitrate: 128_000 },
+  h264_4k30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 3840, height: 2160, fps: 30, duration: 5, videoBitrate: 16_000_000, audioBitrate: 128_000 },
+  matrix_small: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 640, height: 360, fps: 30, duration: 2, videoBitrate: 1_500_000, audioBitrate: 128_000 },
   // harder, camera-like content (fine panning detail + per-frame sensor noise) and a 2 s GOP; still synthetic.
   // Real footage: put files in bench/fixtures/ and use fixture: 'file:<name>'.
-  camera_1080p30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 1920, height: 1080, fps: 30, duration: 10, content: 'camera', keyFrameInterval: 2 },
+  camera_1080p30: { container: 'mp4', videoCodec: 'avc', audioCodec: 'aac', width: 1920, height: 1080, fps: 30, duration: 10, content: 'camera', keyFrameInterval: 2, videoBitrate: 12_000_000, audioBitrate: 128_000 },
 }
 
 const v = (container, videoCodec, audioCodec, extra = {}) => ({ container, videoCodec, audioCodec, ...extra })

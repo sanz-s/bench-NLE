@@ -34,7 +34,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FIXTURES, SCENARIOS } from './scenarios.mjs'
-import { exitCode, summarizeScenario, withoutHome } from './summary.mjs'
+import { aggregateConditions, exitCode, runPassed, summarizeScenario, withoutHome } from './summary.mjs'
 import { markdownReport } from './report-md.mjs'
 import { BROWSERS, INSTALL_CMD, browserAvailability, requestedBrowsers } from './browsers.mjs'
 
@@ -275,8 +275,10 @@ async function main() {
   log(`wrote ${shortPath(base, root)}.json and .csv${TRACE ? ` (+ traces in ${shortPath(OUT, root)}/traces)` : ''}`)
 
   // the results go to a Markdown file, not a console table (wide tables wrap and misalign in a terminal)
-  const firstReport = allReports.find((r) => !r.warmup) ?? allReports[0]
-  const cond = firstReport?.system?.conditions
+  const measuredReports = allReports.filter((r) => !r.warmup)
+  const firstReport = measuredReports[0] ?? allReports[0]
+  // Worst-case power/thermal across all runs so mid-suite throttling or battery drop is visible in Setup
+  const cond = aggregateConditions(measuredReports.length ? measuredReports : allReports)
   const env = {
     Date: new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC',
     OS: `${OS_LABEL} ${os.release()} (${os.arch()})`,
@@ -294,7 +296,9 @@ async function main() {
     Thermal: cond ? [cond.thermalWarning != null && cond.thermalWarning !== 'none' && `thermal warning level ${cond.thermalWarning}`, cond.performanceWarning != null && cond.performanceWarning !== 'none' && `performance warning level ${cond.performanceWarning}`, cond.cpuSpeedLimitPct != null && cond.cpuSpeedLimitPct < 100 && `CPU limited to ${cond.cpuSpeedLimitPct}%`, cond.maxTempC != null && `max ${Math.round(cond.maxTempC)} °C`].filter(Boolean).join(', ') || 'no warnings' : null,
     ...(MATRIX ? {} : { 'Runs per scenario': `${RUNS} (+ ${WARMUP} warm-up, not counted)`, 'Cool-down': `${COOLDOWN_S} s${serverOk ? `, then wait for CPU < ${IDLE_CPU_PCT}%` : ''}` }),
     'Test clips': Object.keys(fixtureFiles).length
-      ? Object.entries(fixtureFiles).map(([k, f]) => `${k} made in ${f.madeIn}`).join(', ') + (browsersRun.filter((b) => b.status === 'ran').length > 1 ? '; the same files were imported into every browser' : '')
+      ? Object.entries(fixtureFiles)
+          .map(([k, f]) => `${k} (${f.bytes != null ? `${(f.bytes / 1048576).toFixed(2)} MB, ` : ''}made in ${f.madeIn})`)
+          .join(', ') + (browsersRun.filter((b) => b.status === 'ran').length > 1 ? '; the same files were imported into every browser' : '')
       : null,
     'AAC encoder': AAC,
     'Output check': FULL_VERIFY ? 'full decode (every frame and sample)' : 'first frames + last frame + audio tail',
@@ -329,7 +333,7 @@ async function main() {
   const runRows = rows.filter((r) => r.run !== 'median')
   // WebKit on Linux/Windows is skipped by design (Safari is macOS-only), so it never counts for --fail-on-skip
   const skipped = summary.filter((x) => x.skipped).length + browsersRun.filter((b) => b.status === 'skipped' && !b.platformSkip).length
-  const failedRuns = runRows.filter((r) => !(r.status === 'done' && r.verified === true))
+  const failedRuns = runRows.filter((r) => !runPassed(r))
   const failedBrowsers = browsersRun.filter((b) => b.status === 'failed')
   if (skipped) log(`${skipped} scenario(s) or browser(s) skipped (not supported or not installed here); listed in the report`)
   if (failedRuns.length) log(`FAILED: ${failedRuns.length}/${runRows.length} run(s) errored or failed output verification`)
@@ -625,6 +629,7 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
 
     const list = SCENARIOS.filter((s) => !ONLY || ONLY.includes(s.id))
     if (!list.length) throw new Error(`no scenario matches ${ONLY}. Available: ${SCENARIOS.map((s) => s.id).join(', ')}`)
+    let ranAnyScenario = false
     for (const sc of list) {
       const scRows = []
       let lostWhy = null
@@ -643,6 +648,8 @@ async function runBrowser(spec, info, { appUrl, serverOk, stamp, allReports, row
           summary.push({ ...who, scenario: sc.id, status: `skipped (${why})`, skipped: true, reason: why })
           continue
         }
+        if (ranAnyScenario) await cooldown(serverOk)
+        ranAnyScenario = true
         for (let i = 0; i < WARMUP; i++) {
           const { report } = await runOne(sc, -1 - i)
           allReports.push({ ...report, warmup: true })

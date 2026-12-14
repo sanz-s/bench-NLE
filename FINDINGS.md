@@ -154,7 +154,7 @@ Source: `bench-report-mac-2026-12-08T10-53-04.md`.
 | `conv-h264-hevc-mp4` | **2093** | 44263 |
 
 - **Slower exports:** WebKit's export time is mostly encode wait (3361 of 3608 ms). That is consistent with a canvas cost like F1, but not proven.
-- **Very slow HEVC:** during WebKit's HEVC conversion, WebKit itself used only 6.7% CPU while the whole machine was at 59.5%. So the work runs outside the browser's processes, probably in macOS's encoder service; that's not proven either.
+- **Very slow HEVC:** during WebKit's HEVC conversion, WebKit itself used only 6.7% CPU while the whole machine was at 59.5%. Checking `mediaEncoderCpuPct` in the raw JSON (`bench-results/run-2026-12-08T10-53-04.json`) confirmed that macOS's `VTEncoderXPCService` averaged **591.5% CPU** (max 650%, ~6 cores) — i.e., software HEVC encoding inside VideoToolbox. `Media Enc CPU %` is now shown directly in the Markdown report.
 
 ### F7. The same Quality setting gives very different file sizes. Status: Confirmed
 
@@ -272,11 +272,10 @@ Not yet seen on real hardware:
 - The last two names don't exist; the right ones are `export-h264-sw` and `export-h264-hw`. They were ignored without a message, so only 1 of 3 scenarios ran.
 - `bench/run.mjs` now stops before starting anything, lists the valid names, and exits 2.
 
-### F17. `--power` is ignored when a bench-server without power is already running. Status: Open (warning only)
+### F17. `--power` was ignored when a bench-server without power was already running. Status: Fixed
 
 - On the Mac, a plain `bench-server` was already running. `npm run bench:mac -- --power` printed `⚠ --power ignored: the running server has no powermetrics` and went on without watts.
-- Workaround: stop the running server first, and `bench:mac` / `bench:linux` then start their own with sudo.
-- Not changed: it still warns instead of stopping.
+- Now `bench/bench-os.mjs` fails fast when `--power` is requested against a running server without `powermetrics` (macOS) or root/RAPL (Linux), telling you to stop it first or run without `--power`.
 
 ### F18. Machine setup problems the checks catch. Status: Confirmed
 
@@ -307,5 +306,4 @@ Not yet seen on real hardware:
 1. **F1:** Chrome version or laptop? Re-run Linux A after its Chrome updates to 158.
 2. **F9, F10:** Windows CPU clock? Re-run with Power mode set to Best performance, or add a CPU clock reading to the bench-server (not built).
 3. **F11:** why Windows Chrome stutters during a 4K export even in worker mode.
-4. **F6:** where WebKit's HEVC encode spends its 44 s.
-5. Cause of the 2026-11-24 lost page.
+4. Cause of the 2026-11-24 lost page.

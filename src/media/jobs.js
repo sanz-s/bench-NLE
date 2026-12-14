@@ -692,12 +692,13 @@ async function runFixture(job) {
   let vs = null
   let as = null
   if (sp.videoCodec) {
-    // GOP: 1 s by default (the original fixtures); camera-like fixtures use longer GOPs (spec.keyFrameInterval)
-    vs = new CanvasSource(canvas, { codec: sp.videoCodec, bitrate: QUALITY_HIGH, keyFrameInterval: sp.keyFrameInterval ?? 1 })
+    // GOP: 1 s by default (the original fixtures); camera-like fixtures use longer GOPs (spec.keyFrameInterval).
+    // Explicit sp.videoBitrate keeps generated fixtures comparable across OSes (QUALITY_HIGH varies by encoder).
+    vs = new CanvasSource(canvas, { codec: sp.videoCodec, bitrate: sp.videoBitrate ?? QUALITY_HIGH, keyFrameInterval: sp.keyFrameInterval ?? 1 })
     output.addVideoTrack(vs, { frameRate: sp.fps })
   }
   if (sp.audioCodec) {
-    as = new AudioSampleSource({ codec: sp.audioCodec, bitrate: QUALITY_HIGH })
+    as = new AudioSampleSource({ codec: sp.audioCodec, bitrate: sp.audioBitrate ?? QUALITY_HIGH })
     output.addAudioTrack(as)
   }
   await output.start()

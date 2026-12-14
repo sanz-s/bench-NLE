@@ -1,7 +1,7 @@
 // node --test bench/summary.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { exitCode, failureReason, median, medianRow, runPassed, summarizeScenario, withoutHome } from './summary.mjs'
+import { aggregateConditions, exitCode, failureReason, median, medianRow, runPassed, summarizeScenario, withoutHome } from './summary.mjs'
 
 const row = (ms, over = {}) => ({ scenario: 's', status: 'done', verified: true, conversionMs: ms, ...over })
 
@@ -206,4 +206,50 @@ test('reports never carry the home folder (user name): macOS, Linux, Windows and
   const json = JSON.stringify({ exe: 'C:\\Users\\jdoe\\AppData\\firefox.exe' })
   assert.ok(!withoutHome(json, 'C:\\Users\\jdoe').includes('jdoe'))
   assert.equal(withoutHome('/opt/google/chrome/chrome', '/home/jdoe'), '/opt/google/chrome/chrome')
+})
+
+test('summarizeScenario computes spreadPct across passing runs (and null for a single run)', () => {
+  const s = summarizeScenario([row(50_000, { run: 1 }), row(100_000, { run: 2 }), row(150_000, { run: 3 })])
+  assert.equal(s.median.conversionMs, 100_000)
+  assert.equal(s.median.spreadPct, 100)
+  assert.equal(summarizeScenario([row(100, { run: 1 })]).median.spreadPct, null)
+})
+
+test('aggregateConditions picks worst-case thermal and power state across all runs', () => {
+  const c = aggregateConditions([
+    { system: { conditions: { powerSource: 'ac', batteryPct: 100, lowPowerMode: false, thermalWarning: 'none', performanceWarning: 'none', cpuSpeedLimitPct: 100, maxTempC: 55 } } },
+    { system: { conditions: { powerSource: 'battery', batteryPct: 82, lowPowerMode: true, thermalWarning: 2, performanceWarning: 'none', cpuSpeedLimitPct: 70, maxTempC: 91 } } },
+  ])
+  assert.equal(c.powerSource, 'ac → battery')
+  assert.equal(c.batteryPct, 82)
+  assert.equal(c.lowPowerMode, true)
+  assert.equal(c.thermalWarning, 2)
+  assert.equal(c.performanceWarning, 'none')
+  assert.equal(c.cpuSpeedLimitPct, 70)
+  assert.equal(c.maxTempC, 91)
+  assert.equal(aggregateConditions([]), null)
+})
+
+test('report shows Spread %, Media Enc CPU %, real memory footprint (with RSS fallback), and Linux Chrome WASM AAC note', () => {
+  const r1 = { scenario: 's1', run: 1, status: 'done', verified: true, conversionMs: 100, spreadPct: 25, mediaEncoderCpuAvg: 591.5, browserFootprintMaxMB: 335, browserRssMaxMB: 947 }
+  const r2 = { scenario: 's2', run: 1, status: 'done', verified: true, conversionMs: 200, browserRssMaxMB: 812 }
+  const md = markdownReport({
+    title: 'T',
+    env: {},
+    mode: 'scenarios',
+    browsers: [{ key: 'chrome', name: 'Google Chrome', engine: 'Blink', status: 'ran', version: '1' }],
+    rows: [r1, r2],
+    summary: [
+      { browser: 'chrome', scenario: 's1', passedRuns: '3/3', median: r1 },
+      { browser: 'chrome', scenario: 's2', passedRuns: '1/1', median: r2 },
+    ],
+  })
+  assert.match(md, /Spread %/)
+  assert.match(md, /25%/)
+  assert.match(md, /Media Enc CPU %/)
+  assert.match(md, /591\.5/)
+  assert.match(md, /Browser Mem MB/)
+  assert.match(md, /\| s1[\s\S]*335 \|/)
+  assert.match(md, /\| s2[\s\S]*812 \|/)
+  assert.match(md, /Chrome on Linux/)
 })

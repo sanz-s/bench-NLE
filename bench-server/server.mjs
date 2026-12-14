@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import * as P from './probes.mjs'
-import { expiredSessions, isPhantomSession, overlapSummary, phantomSessions, stat } from './stats.mjs'
+import { expiredSessions, isPhantomSession, maskStaleGpuSample, overlapSummary, phantomSessions, stat } from './stats.mjs'
 
 const execFileP = promisify(execFile)
 let spawnCount = 0 // sampler overhead: child processes started
@@ -172,7 +172,7 @@ function pruneCache(cache, procs) {
 
 // Windows: two long-lived PowerShell loops (spawning one per sample would cost ~0.3 s CPU each time).
 // Verified on a real Windows laptop for CPU/memory (2026-11-20); the GPU loop's CIM fallback is not verified yet.
-const win = { procs: null, at: 0, gpu: null, gpuAt: 0, gpuPeriod: null, gpuSrc: null, gpuMs: null, gpuErr: null, started: false, error: null }
+const win = { procs: null, at: 0, lastUsedAt: 0, procWaiters: [], gpu: null, gpuAt: 0, gpuPeriod: null, gpuSrc: null, gpuMs: null, gpuErr: null, started: false, error: null }
 function startWindowsProbes() {
   if (win.started) return
   win.started = true
@@ -233,6 +233,7 @@ while($true){
           if (j.k === 'p') {
             win.at = j.at
             win.procs = (j.p ?? []).map((r) => ({ pid: r.i, ppid: r.pp, exe: r.n, cmd: r.c ?? '', cpu: r.t / 1e7, rssKB: r.w / 1024, privateKB: r.v / 1024 }))
+            for (const w of win.procWaiters.splice(0)) w()
           } else if (j.k === 'g') {
             const now = Date.now()
             // ConvertTo-Json writes a one-element array as an object
@@ -255,9 +256,25 @@ while($true){
   launch(procScript)
   launch(gpuScript)
 }
-async function snapshotWin() {
+async function snapshotWin(waitFresh = false) {
   startWindowsProbes()
+  if (waitFresh && win.procs && win.at === win.lastUsedAt) {
+    // PowerShell emits every ~700-1000 ms; on forced job-end samples wait for the next reading so dt > 0
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(t)
+        resolve()
+      }
+      const t = setTimeout(() => {
+        const i = win.procWaiters.indexOf(done)
+        if (i >= 0) win.procWaiters.splice(i, 1)
+        resolve()
+      }, Math.max(1500, INTERVAL * 2))
+      win.procWaiters.push(done)
+    })
+  }
   if (!win.procs) return null
+  win.lastUsedAt = win.at
   return { at: win.at, procs: win.procs }
 }
 
@@ -428,8 +445,8 @@ let footprint = new Map()
  * runs, or Chrome + Safari) each get their own browser numbers instead of the first session's.
  * @param {Array<number|null>} rootPids distinct filters (null = name match)
  */
-async function sampleProcesses(rootPids) {
-  const table = await snapshot()
+async function sampleProcesses(rootPids, fresh = false) {
+  const table = await snapshot(fresh)
   if (!table) return null
   const { at, procs } = table
   const alive = new Set(procs.map((p) => p.pid))
@@ -467,8 +484,14 @@ async function sampleProcesses(rootPids) {
     else if (p.ppid === process.pid) samplerChildCpu += v // long-lived probes: procstat, PowerShell, powermetrics
     else if (p.pid !== process.pid && v >= 1 && !isBrowserExe(p.exe)) others.push({ exe: p.exe, pid: p.pid, pct: v })
   }
-  // Linux: PSS every 4th sample (smaps_rollup walks page tables)
-  if (PLATFORM === 'linux' && sampleCount % 4 === 0) void refreshPss(procs.filter((p) => union.has(p.pid)))
+  // Linux: PSS every 4th sample (smaps_rollup walks page tables), and awaited on forced job-end so short jobs get real PSS
+  if (PLATFORM === 'linux' && (fresh || sampleCount % 4 === 0)) {
+    const target = procs.filter((p) => union.has(p.pid))
+    if (fresh) {
+      await refreshPss(target)
+      for (const r of rootPids) views.set(r, browserView(procs, pct, r && alive.has(r) ? r : null))
+    } else void refreshPss(target)
+  }
   others.sort((a, b) => b.pct - a.pct)
   return { views, pids: union, others: others.slice(0, 5), samplerChildCpu, media }
 }
@@ -853,10 +876,10 @@ let inflight = null
 let sampleCount = 0
 
 /** Serialized: a call made while a sample is running waits for it, then takes a fresh one. */
-async function sample() {
+async function sample(fresh = false) {
   while (inflight) await inflight
   const t0 = performance.now()
-  inflight = takeSample()
+  inflight = takeSample(fresh)
   try {
     await inflight
   } finally {
@@ -878,11 +901,11 @@ let lastSampleAt = null
 /** Sessions still collecting samples: started, and not past their job-end mark. */
 const collecting = () => [...sessions.values()].filter((x) => !x.end && !x.sampleEnd)
 
-async function takeSample() {
+async function takeSample(fresh = false) {
   const active = collecting()
   // Each distinct browser filter of the running sessions; between jobs keep the last tree (so `recent` is comparable).
   const roots = active.length ? [...new Set(active.map((x) => x.rootPid ?? null))] : [lastFilter]
-  const proc = await sampleProcesses(roots)
+  const proc = await sampleProcesses(roots, fresh)
   const primary = proc?.views.get(roots[0]) ?? null
   lastFilter = primary?.rootPid ?? null
   const [gpu, raplW] = await Promise.all([sampleGpu(proc?.pids), sampleRapl()])
@@ -944,7 +967,7 @@ async function takeSample() {
   for (const sess of active) {
     const key = sess.rootPid ?? null
     if (!perRoot.has(key)) perRoot.set(key, withBrowser(proc?.views.get(key)))
-    sess.samples.push(perRoot.get(key))
+    sess.samples.push(maskStaleGpuSample(perRoot.get(key), { platform: PLATFORM, gpuAt: win.gpuAt, sessionStart: sess.start }))
   }
   sampleCount++
   if (!QUIET && active.length && sampleCount % Math.max(1, Math.round(1000 / INTERVAL)) === 0) {
@@ -1298,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (req.method === 'GET' && p === '/health') {
-    return send(res, 200, { ok: true, platform: process.platform, startedAt: STARTED_AT, gpuSource, powermetrics: power.ok, intervalMs: INTERVAL, cores: os.cpus().length, cpuModel: os.cpus()[0]?.model ?? '', totalMemGB: os.totalmem() / 1073741824, slowestSampleMs: Math.round(slowestSampleMs()) })
+    return send(res, 200, { ok: true, platform: process.platform, root: process.getuid?.() === 0, startedAt: STARTED_AT, gpuSource, powermetrics: power.ok, intervalMs: INTERVAL, cores: os.cpus().length, cpuModel: os.cpus()[0]?.model ?? '', totalMemGB: os.totalmem() / 1073741824, slowestSampleMs: Math.round(slowestSampleMs()) })
   }
   if (req.method === 'GET' && p === '/live') return send(res, 200, latest ?? {})
 
@@ -1391,7 +1414,7 @@ const server = http.createServer(async (req, res) => {
         // job-end: one last sample covering the job's final moments, then no more (the client still has to
         // collect its main-thread stats, verify the output and report; none of that is the job)
         if (name === 'job-end' && !sess.end && !sess.sampleEnd) {
-          await sample()
+          await sample(true)
           endSampling(id, sess)
         }
         return send(res, 200, { ok: true })
@@ -1404,7 +1427,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true })
       case 'stop': {
         if (!sess.end) {
-          if (!sess.sampleEnd) await sample() // older clients send no job-end mark
+          if (!sess.sampleEnd) await sample(true) // older clients send no job-end mark
           endSampling(id, sess)
           sess.end = Date.now()
           sess.cpuEnd = process.cpuUsage(sess.cpuStart)
