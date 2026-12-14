@@ -121,6 +121,10 @@
   table.res tbody tr { cursor: pointer; }
   table.res tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
   table.res tbody tr.sel { background: rgba(91, 140, 255, 0.1); }
+  table.res tbody tr.group-row { background: var(--panel-2); font-weight: 600; }
+  table.res tbody tr.group-row:hover { background: #26272d; }
+  table.res tbody tr.group-child td:first-child { padding-left: 22px; box-shadow: inset 3px 0 0 var(--line-2); }
+  .caret { display: inline-block; width: 14px; color: var(--text-3); font-family: var(--mono); }
   table.res td.job { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
   .empty { padding: 26px; text-align: center; color: var(--text-2); }
   .detail { margin-top: 14px; }
@@ -172,7 +176,7 @@
         <button type="button" data-kind="convert">Convert</button>
       </div>
       <input type="search" id="q" placeholder="Filter: h264, webm, worker…" aria-label="Filter results" />
-      <label class="check"><input type="checkbox" id="auto" /> Include automated (Playwright) runs</label>
+      <label class="check"><input type="checkbox" id="auto" checked /> Include automated (Playwright) runs</label>
       <div class="spacer"></div>
       <button type="button" class="btn primary" id="compare" disabled title="Tick 2–4 results to compare">Compare</button>
       <button type="button" class="btn" id="dl-json">JSON</button>
@@ -690,6 +694,7 @@ let records = []
 let kindFilter = 'all'
 let selected = [] // ids in selection order (compare colors follow this order)
 let openId = null
+let pwGroupOpen = false
 let sort = { key: 'savedAt', dir: -1 }
 
 const COLS = [
@@ -726,6 +731,55 @@ function visibleRecords() {
     })
 }
 
+function renderRow(r, extraCls = '') {
+  const si = selected.indexOf(r.id)
+  const cls = [extraCls, r.id === openId ? 'sel' : ''].filter(Boolean).join(' ')
+  return `<tr data-id="${r.id}" class="${cls}">${COLS.map((c) =>
+    c.key === 'sel'
+      ? `<td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick="${r.id}" ${si >= 0 ? 'checked' : ''} aria-label="Select for compare" />${si >= 0 && si < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[si]})">${si + 1}</span>` : ''}</label></td>`
+      : `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${c.fmt(c.get(r))}</td>`,
+  ).join('')}</tr>`
+}
+
+function renderPlaywrightGroup(pwRows) {
+  const pwIds = pwRows.map((r) => r.id)
+  const picked = pwIds.filter((id) => selected.includes(id)).length
+  const allPicked = picked > 0 && picked === pwIds.length
+  const latestAt = Math.max(...pwRows.map((r) => r.meta.startedAt || 0))
+  const browsers = [...new Set(pwRows.map((r) => browserName(r.report, r.report.label)))]
+  const okCount = pwRows.filter((r) => r.report.status === 'done' && r.report.verify?.ok).length
+  const failCount = pwRows.filter((r) => r.report.status !== 'done').length
+  const avgOf = (fn) => {
+    const vals = pwRows.map(fn).filter((v) => v != null && isFinite(v))
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+  }
+  const totalBytes = pwRows.reduce((a, r) => a + (r.report.output?.bytes || 0), 0)
+  const okHtml =
+    okCount === pwRows.length
+      ? `<span class="ok">✓ ${okCount}/${pwRows.length} ok</span>`
+      : failCount
+        ? `<span class="bad">✗ ${okCount}/${pwRows.length} ok</span>`
+        : `<span class="warn">⚠ ${okCount}/${pwRows.length} ok</span>`
+  const header = `<tr class="group-row" data-group="playwright" aria-expanded="${pwGroupOpen}">
+    <td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick-group="playwright" ${allPicked ? 'checked' : ''} aria-label="Select all Playwright runs" /></label></td>
+    <td>${fmtTime(latestAt)}</td>
+    <td><span class="badge">Playwright</span></td>
+    <td class="job"><span class="caret">${pwGroupOpen ? '▾' : '▸'}</span>All Playwright runs <span class="badge">${pwRows.length} run${pwRows.length === 1 ? '' : 's'}</span></td>
+    <td class="muted">${esc(browsers.join(', '))}</td>
+    <td class="muted">grouped</td>
+    <td class="num">${fmtMs(avgOf((r) => r.report.derived?.conversionMs))}</td>
+    <td class="num">${fmtMs(avgOf((r) => encWait(r.report)))}</td>
+    <td class="num">${fmtX(avgOf((r) => r.report.derived?.realtimeFactor))}</td>
+    <td class="num">${fmtMs(avgOf((r) => r.report.mainThread?.tbtMs))}</td>
+    <td class="num">${fmtMs(avgOf((r) => r.report.mainThread?.longestTaskMs))}</td>
+    <td class="num">${fmtPct(avgOf((r) => r.report.system?.cpuSystemPct?.avg))}</td>
+    <td class="num">${fmtPct(avgOf((r) => r.report.system?.gpuDevicePct?.avg))}</td>
+    <td class="num">${fmtBytes(totalBytes)}</td>
+    <td>${okHtml}</td>
+  </tr>`
+  return header + (pwGroupOpen ? pwRows.map((r) => renderRow(r, 'group-child')).join('') : '')
+}
+
 function renderTable() {
   const rows = visibleRecords()
   const t = $('#table')
@@ -734,17 +788,15 @@ function renderTable() {
   } else if (!rows.length) {
     t.innerHTML = `<tbody><tr><td class="empty">No results match the filter.</td></tr></tbody>`
   } else {
+    const editorRows = rows.filter((r) => r.source !== 'playwright')
+    const pwRows = rows.filter((r) => r.source === 'playwright')
     t.innerHTML = `<thead><tr>${COLS.map((c) => `<th class="${c.num ? 'num' : ''}" data-k="${c.key}" ${sort.key === c.key ? `aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${c.label}</th>`).join('')}</tr></thead>
-    <tbody>${rows
-      .map((r) => {
-        const si = selected.indexOf(r.id)
-        return `<tr data-id="${r.id}" class="${r.id === openId ? 'sel' : ''}">${COLS.map((c) =>
-          c.key === 'sel'
-            ? `<td><label style="display:inline-flex;gap:6px;align-items:center" onclick="event.stopPropagation()"><input type="checkbox" data-pick="${r.id}" ${si >= 0 ? 'checked' : ''} aria-label="Select for compare" />${si >= 0 && si < 4 ? `<span class="num-chip" style="background:var(${RUN_SLOTS[si]})">${si + 1}</span>` : ''}</label></td>`
-            : `<td class="${c.num ? 'num' : ''} ${c.cls ?? ''}">${c.fmt(c.get(r))}</td>`,
-        ).join('')}</tr>`
-      })
-      .join('')}</tbody>`
+    <tbody>${editorRows.map((r) => renderRow(r)).join('')}${pwRows.length ? renderPlaywrightGroup(pwRows) : ''}</tbody>`
+    const groupCb = t.querySelector('input[data-pick-group="playwright"]')
+    if (groupCb) {
+      const picked = pwRows.filter((r) => selected.includes(r.id)).length
+      groupCb.indeterminate = picked > 0 && picked < pwRows.length
+    }
   }
   $('#compare').disabled = selected.length < 2 || selected.length > 4
   $('#compare').textContent = selected.length >= 2 ? `Compare ${selected.length}` : 'Compare'
@@ -1007,10 +1059,20 @@ $('#table').addEventListener('click', (e) => {
     sort = { key: th.dataset.k, dir: sort.key === th.dataset.k ? -sort.dir : -1 }
     return renderTable()
   }
+  const grp = e.target.closest('tr[data-group="playwright"]')
+  if (grp) {
+    pwGroupOpen = !pwGroupOpen
+    return renderTable()
+  }
   const tr = e.target.closest('tr[data-id]')
   if (tr) openDetail(tr.dataset.id)
 })
 $('#table').addEventListener('change', (e) => {
+  if (e.target.dataset?.pickGroup === 'playwright') {
+    const pwIds = visibleRecords().filter((r) => r.source === 'playwright').map((r) => r.id)
+    selected = e.target.checked ? [...new Set([...selected, ...pwIds])] : selected.filter((id) => !pwIds.includes(id))
+    return renderTable()
+  }
   const id = e.target.dataset?.pick
   if (!id) return
   selected = e.target.checked ? [...selected, id] : selected.filter((x) => x !== id)
