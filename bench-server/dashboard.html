@@ -1467,36 +1467,6 @@ async function openCompareGroups(groupKeys) {
     return `<td class="num ${cls}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</td>`
   }
 
-  const CHILD_PALETTE = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8']
-  const scColor = new Map(allScenarios.map((sc, i) => [sc, `var(${CHILD_PALETTE[i % CHILD_PALETTE.length]})`]))
-  const batchSums = batches.map((b) => allScenarios.reduce((a, sc) => a + (b.scMedians.get(sc)?.ms ?? 0), 0))
-  const maxBatchSum = Math.max(...batchSums, 1)
-  const stackedChildrenHtml = allScenarios.length
-    ? `<div class="stages" style="padding-top: 2px">
-        <div class="small muted">Children running time (stacked by scenario)</div>
-        ${batches
-          .map((b, i) => {
-            const sum = batchSums[i]
-            const wPct = Math.max(2, (sum / maxBatchSum) * 100)
-            const segs = allScenarios
-              .map((sc) => ({ sc, ms: b.scMedians.get(sc)?.ms ?? 0 }))
-              .filter((x) => x.ms > 0)
-            return `<div class="hbar" style="grid-template-columns: 22px 1fr 78px; margin: 7px 0">
-              <span class="num-chip" style="background:${color(i)}">${i + 1}</span>
-              <div class="track" style="height: 20px; border-radius: 4px; overflow: hidden">
-                <div class="mini-stack" style="width:${wPct}%; height: 100%">${segs
-                  .map((x) => `<div style="flex:${x.ms};background:${scColor.get(x.sc)}" title="Run ${i + 1} · ${esc(x.sc)}: ${fmtMs(x.ms)}"></div>`)
-                  .join('')}</div>
-              </div>
-              <span class="val">${fmtMs(sum)}</span>
-            </div>`
-          })
-          .join('')}
-        <div class="stage-legend">${allScenarios
-          .map((sc) => `<span><i class="swatch" style="background:${scColor.get(sc)}"></i>${esc(sc)}</span>`)
-          .join('')}</div>
-      </div>`
-    : ''
   const renderMiniBars = (entries) => {
     const maxMs = Math.max(...entries.map((e) => e?.ms ?? 0), 1)
     return `<div class="mini-stacks">${entries
@@ -1549,7 +1519,6 @@ async function openCompareGroups(groupKeys) {
           .join('')}</div>`
       })
       .join('')}</div>
-    ${stackedChildrenHtml}
     ${allScenarios.length ? `<div class="table-wrap" style="margin: 0 14px 14px; border: 1px solid var(--line); border-radius: 8px;"><table class="res"><thead><tr><th>Scenario (median conversion)</th><th>Running time</th>${batches.map((_, i) => `<th class="num"><span class="num-chip" style="background:${color(i)}">${i + 1}</span></th>`).join('')}${showDelta ? '<th class="num">Δ (2 vs 1)</th>' : ''}</tr></thead><tbody>${scenarioRowsHtml}</tbody></table></div>` : ''}
     <div class="charts" id="cmp-charts">${zoomBarHTML()}
       <div class="chart"><div class="chart-head"><span class="chart-title">GPU over active time (silent gaps hidden)</span><span class="legend">${batches.map((_, i) => `<span><i class="swatch" style="background:${color(i)}"></i>${i + 1}</span>`).join('')}</span></div><canvas data-c="gpu"></canvas></div>
