@@ -84,8 +84,15 @@
   .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
   .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 14px 14px; }
   .chart { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 8px; position: relative; }
-  .chart-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  .chart.maximized { position: fixed; inset: 24px; z-index: 20; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7); border-color: var(--line-2); padding: 14px 18px 12px; }
+  .chart.maximized canvas { flex: 1; height: auto; min-height: 320px; }
+  .chart-backdrop { position: fixed; inset: 0; z-index: 19; background: rgba(0, 0, 0, 0.65); display: none; }
+  .chart-backdrop.on { display: block; }
+  .chart-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; cursor: pointer; }
+  .chart-head:hover .chart-title { color: #fff; }
   .chart-title { font-weight: 600; font-size: 12.5px; }
+  .chart-expand { margin-left: auto; width: 24px; height: 22px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-2); color: var(--text-2); display: inline-grid; place-items: center; font-size: 12px; padding: 0; }
+  .chart-expand:hover { border-color: var(--line-2); color: var(--text); background: #2a2b31; }
   .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-2); }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
   .chart canvas { display: block; width: 100%; height: 170px; touch-action: pan-y; cursor: crosshair; }
@@ -95,7 +102,8 @@
   .zoombar .btn { height: 26px; padding: 0 9px; }
   .zoombar .range { font-family: var(--mono); color: var(--text); }
   .zoombar .hint { color: var(--text-3); }
-  .tip { position: absolute; pointer-events: none; z-index: 5; background: #0d0e10; border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: none; }
+  .tip { position: absolute; pointer-events: none; z-index: 30; background: #0d0e10; border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: none; }
+  .tip .tip-run { font-weight: 600; color: var(--text); margin-bottom: 2px; border-bottom: 1px solid var(--line); padding-bottom: 3px; }
   .tip .row { display: flex; align-items: center; gap: 6px; }
   .tip b { font-family: var(--mono); font-weight: 600; }
 
@@ -201,6 +209,7 @@
   </section>
   <section class="card detail" id="detail" hidden></section>
 </div>
+<div class="chart-backdrop" id="chart-backdrop"></div>
 <div class="tip" id="tip"></div>
 
 <script>
@@ -246,8 +255,20 @@ function niceMax(v, floor) {
   return step * 4
 }
 
+function segmentAt(segments, t) {
+  if (!segments?.length || t == null) return null
+  const exact = segments.find((s) => t >= s.start && t <= s.end)
+  if (exact) return exact
+  let best = null
+  for (const s of segments) {
+    const d = t < s.start ? s.start - t : t - s.end
+    if (d <= 600 && (!best || d < best.d)) best = { s, d }
+  }
+  return best?.s ?? null
+}
+
 /**
- * opts: { series: [{ name, color, points: [{t, v}], kind: 'line'|'bar', barWidthMs }], yMax, yFloor, unit, tMax, bands: [{t0,t1,label}] }
+ * opts: { series: [{ name, color, points: [{t, v}], kind: 'line'|'bar', barWidthMs }], yMax, yFloor, unit, tMax, segments: [{start,end,label,id}] }
  */
 function drawChart(cv, opts) {
   const { ctx, w, h } = setupCanvas(cv)
@@ -287,11 +308,48 @@ function drawChart(cv, opts) {
     if (xx < L - 1 || xx > w - R + 1) continue
     ctx.fillText(`${sec.toFixed(dec)}s`, xx, T + ph + 6)
   }
-  // series (clipped to the plot; only points in the window, plus one either side so lines reach the edges)
+  // series + vertical run separators (clipped to the plot)
   ctx.save()
   ctx.beginPath()
   ctx.rect(L, T - 2, pw, ph + 4)
   ctx.clip()
+  if (opts.segments?.length) {
+    const hovered = segmentAt(opts.segments, cv._hoverT)
+    opts.segments.forEach((seg, idx) => {
+      if (seg.end < t0 || seg.start > t1) return
+      const sx0 = Math.max(L, x(seg.start))
+      const sx1 = Math.min(w - R, x(seg.end))
+      const sw = sx1 - sx0
+      if (hovered && hovered === seg) {
+        ctx.fillStyle = 'rgba(91, 140, 255, 0.12)'
+        ctx.fillRect(sx0, T, Math.max(1, sw), ph)
+      } else if (idx % 2 === 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.025)'
+        ctx.fillRect(sx0, T, Math.max(1, sw), ph)
+      }
+      // vertical dashed separator at each run's start
+      if (idx > 0 && seg.start >= t0 && seg.start <= t1) {
+        const lx = Math.round(x(seg.start)) + 0.5
+        ctx.save()
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
+        ctx.lineWidth = 1
+        ctx.setLineDash([3, 3])
+        ctx.beginPath(); ctx.moveTo(lx, T); ctx.lineTo(lx, T + ph); ctx.stroke()
+        ctx.restore()
+      }
+      // subtle run label at top of band when wide enough (e.g. maximized or zoomed in)
+      if (sw >= 54) {
+        ctx.save()
+        ctx.beginPath(); ctx.rect(sx0 + 3, T, sw - 6, 16); ctx.clip()
+        ctx.font = '10px ui-monospace, Menlo, monospace'
+        ctx.fillStyle = hovered === seg ? 'rgba(241, 241, 244, 0.9)' : 'rgba(160, 163, 173, 0.65)'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'top'
+        ctx.fillText(seg.label, sx0 + 4, T + 2)
+        ctx.restore()
+      }
+    })
+  }
   for (const s0 of opts.series) {
     const s = { ...s0, points: inWindow(s0.points, t0 - (s0.barWidthMs ?? 0), t1 + (s0.barWidthMs ?? 0)) }
     ctx.fillStyle = s.color
@@ -306,14 +364,25 @@ function drawChart(cv, opts) {
         roundTop(ctx, x0, y0, bw, hh, Math.min(4, bw / 2, hh))
       }
     } else {
-      const pts = s.points.filter((p) => p.v != null)
-      if (!pts.length) continue
       ctx.lineWidth = 2
       ctx.lineJoin = 'round'
+      let started = false
+      let runLen = 0
+      let lone = null
       ctx.beginPath()
-      pts.forEach((p, i) => (i ? ctx.lineTo(x(p.t), y(p.v)) : ctx.moveTo(x(p.t), y(p.v))))
+      for (const p of s.points) {
+        if (p.v == null) {
+          if (runLen === 1 && lone) { ctx.stroke(); ctx.beginPath(); ctx.arc(x(lone.t), y(lone.v), 4, 0, Math.PI * 2); ctx.fill(); ctx.beginPath() }
+          started = false
+          runLen = 0
+          lone = null
+          continue
+        }
+        if (!started) { ctx.moveTo(x(p.t), y(p.v)); started = true; runLen = 1; lone = p }
+        else { ctx.lineTo(x(p.t), y(p.v)); runLen++; lone = null }
+      }
       ctx.stroke()
-      if (pts.length === 1) { ctx.beginPath(); ctx.arc(x(pts[0].t), y(pts[0].v), 4, 0, Math.PI * 2); ctx.fill() }
+      if (runLen === 1 && lone) { ctx.beginPath(); ctx.arc(x(lone.t), y(lone.v), 4, 0, Math.PI * 2); ctx.fill() }
     }
   }
   // drag-to-zoom selection
@@ -545,12 +614,15 @@ function attachHover(cv, format) {
     if (px < c.L || px > r.width - c.R) return leave()
     cv._hoverT = c.t0 + ((px - c.L) / c.pw) * c.span
     drawChart(cv, c.opts)
+    let snappedT = null
     const rows = c.opts.series.map((s) => {
       const pts = s.points.filter((q) => q.v != null)
       const p = s.kind === 'bar' ? pts.find((q) => cv._hoverT <= q.t && cv._hoverT > q.t - s.barWidthMs) ?? { v: 0, t: cv._hoverT } : nearest(pts, cv._hoverT)
+      if (p && snappedT == null && s.kind !== 'bar') snappedT = p.t
       return p ? `<div class="row"><span class="swatch" style="background:${s.color}"></span>${esc(s.name)} <b>${format(p.v, s)}</b></div>` : ''
     }).join('')
-    tip.innerHTML = `<div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s</div>${rows}`
+    const seg = segmentAt(c.opts.segments, cv._hoverT) ?? segmentAt(c.opts.segments, snappedT)
+    tip.innerHTML = `${seg ? `<div class="tip-run">${esc(seg.label)}</div>` : ''}<div class="muted small">t = ${(cv._hoverT / 1000).toFixed(1)} s</div>${rows}`
     tip.style.display = 'block'
     const tw = tip.offsetWidth
     tip.style.left = `${Math.min(window.innerWidth - tw - 8, e.clientX + 14) + window.scrollX}px`
@@ -584,9 +656,60 @@ function browserName(report, label = '') {
   return /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari / WebKit' : 'Browser'
 }
 
+let maximizedChart = null
+function toggleMaximizeChart(chartEl) {
+  const backdrop = $('#chart-backdrop')
+  if (maximizedChart && maximizedChart !== chartEl) {
+    maximizedChart.classList.remove('maximized')
+    const prevBtn = maximizedChart.querySelector('.chart-expand')
+    if (prevBtn) prevBtn.textContent = '⤢'
+    const prevCv = maximizedChart.querySelector('canvas')
+    if (prevCv?._chart) drawChart(prevCv, prevCv._chart.opts)
+  }
+  const opening = chartEl && !chartEl.classList.contains('maximized')
+  if (opening) {
+    chartEl.classList.add('maximized')
+    maximizedChart = chartEl
+    backdrop.classList.add('on')
+    const btn = chartEl.querySelector('.chart-expand')
+    if (btn) btn.textContent = '✕'
+    const cv = chartEl.querySelector('canvas')
+    if (cv?._chart) requestAnimationFrame(() => drawChart(cv, cv._chart.opts))
+  } else {
+    if (maximizedChart) {
+      maximizedChart.classList.remove('maximized')
+      const btn = maximizedChart.querySelector('.chart-expand')
+      if (btn) btn.textContent = '⤢'
+      const cv = maximizedChart.querySelector('canvas')
+      if (cv?._chart) requestAnimationFrame(() => drawChart(cv, cv._chart.opts))
+    }
+    maximizedChart = null
+    backdrop.classList.remove('on')
+  }
+}
+
+function bindChartMaximize(root) {
+  root.querySelectorAll('.chart').forEach((chartEl) => {
+    const head = chartEl.querySelector('.chart-head')
+    if (!head || head._maxBound) return
+    head._maxBound = true
+    if (!head.querySelector('.chart-expand')) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'chart-expand'
+      btn.title = 'Maximize chart'
+      btn.setAttribute('aria-label', 'Maximize chart')
+      btn.textContent = '⤢'
+      head.appendChild(btn)
+    }
+    head.title = 'Click to maximize / restore chart'
+    head.addEventListener('click', () => toggleMaximizeChart(chartEl))
+  })
+}
+
 /**
  * Builds the 4 standard charts (CPU, GPU, main thread, memory) into a container from a job's series.
- * `labels`: { gpuSource, browser } for the legends (they change per record, so they're set on every call).
+ * `labels`: { gpuSource, browser, segments } for legends and vertical run separators.
  */
 function renderSeriesCharts(root, series, tMax, labels = {}) {
   if (!root._built) {
@@ -598,6 +721,7 @@ function renderSeriesCharts(root, series, tMax, labels = {}) {
     root._built = true
     const z = zoomGroup(root)
     bindZoomBar(root, z)
+    bindChartMaximize(root)
     root.querySelectorAll('canvas').forEach((cv) => {
       attachZoom(cv, z)
       attachHover(cv, (v, s) => (v == null ? '—' : s.unit === 'GB' ? `${v.toFixed(2)} GB` : s.unit === 'ms' ? `${Math.round(v)} ms` : `${v.toFixed(0)}%`))
@@ -609,13 +733,14 @@ function renderSeriesCharts(root, series, tMax, labels = {}) {
   const M = series?.mainThread ?? []
   const pt = (key, scale = 1) => S.map((s) => ({ t: s.t, v: s[key] == null ? null : s[key] * scale }))
   const cv = (k) => root.querySelector(`canvas[data-c="${k}"]`)
-  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
-  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
-  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
+  const segs = labels.segments ?? null
+  drawChart(cv('cpu'), { tMax, yMax: 100, unit: '%', segments: segs, series: [{ name: 'System', color: css('--c-cpu'), points: pt('cpu') }, { name: labels.browser ?? 'Browser', color: css('--c-chrome'), points: pt('chrome') }] })
+  drawChart(cv('gpu'), { tMax, yMax: 100, unit: '%', segments: segs, series: [{ name: 'GPU', color: css('--c-gpu'), points: pt('gpu') }] })
+  drawChart(cv('main'), { tMax, yFloor: 40, unit: 'ms', segments: segs, series: [{ name: 'Blocked', color: css('--c-main'), kind: 'bar', barWidthMs: 500, unit: 'ms', points: M.filter((b) => b.blockedMs != null).map((b) => ({ t: b.t, v: b.blockedMs })) }] })
   // Real footprint when the server measured it (phys_footprint / PSS / private bytes); RSS (over-counts shared memory) otherwise.
   const hasFp = S.some((s) => s.footprintMB != null)
   root.querySelector('[data-l="mem"]').textContent = hasFp ? 'browser processes, real footprint' : 'all browser processes (RSS, over-counts shared memory)'
-  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
+  drawChart(cv('mem'), { tMax, yFloor: 1, unit: 'G', segments: segs, series: [{ name: hasFp ? 'Footprint' : 'RSS', color: css('--c-mem'), unit: 'GB', points: pt(hasFp ? 'footprintMB' : 'rssMB', 1 / 1024) }] })
   redrawGroup(zoomGroup(root)) // range label (charts are already drawn)
 }
 
@@ -1068,10 +1193,13 @@ async function openGroupDetail(groupKey) {
   const t0 = full[0]?.meta?.startedAt ?? 0
   const samples = []
   const mainThread = []
+  const segments = []
   let lastT = null
   for (const rec of full) {
     const off = (rec.meta.startedAt || t0) - t0
     const sList = rec.series?.samples ?? []
+    const segEnd = Math.max(off + (sList.at(-1)?.t ?? 0), (rec.meta.endedAt || rec.meta.startedAt || t0) - t0)
+    segments.push({ start: off, end: segEnd, label: rec.report.label, id: rec.id })
     // insert a null break between jobs so lines don't bridge across cooldown gaps
     if (lastT != null && sList.length && off + sList[0].t - lastT > 1500) {
       samples.push({ t: lastT + 1, cpu: null, chrome: null, gpu: null, footprintMB: null, rssMB: null })
@@ -1148,7 +1276,7 @@ async function openGroupDetail(groupKey) {
     renderTable()
   }
   el.querySelectorAll('[data-open-child]').forEach((row) => row.addEventListener('click', () => openDetail(row.dataset.openChild)))
-  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, spanMs, { gpuSource: gpuSrc, browser: browserLbl })
+  renderSeriesCharts($('#detail-charts'), { samples, mainThread }, spanMs, { gpuSource: gpuSrc, browser: browserLbl, segments })
   el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -1195,6 +1323,7 @@ async function openCompare() {
   const zr = $('#cmp-charts')
   const z = zoomGroup(zr)
   bindZoomBar(zr, z)
+  bindChartMaximize(zr)
   for (const key of ['gpu', 'cpu']) {
     const cv = $(`#cmp-charts canvas[data-c="${key}"]`)
     attachZoom(cv, z)
@@ -1301,6 +1430,10 @@ $('#del').addEventListener('click', async () => {
     $('#detail').hidden = true
   }
   loadRecords()
+})
+$('#chart-backdrop').addEventListener('click', () => toggleMaximizeChart(null))
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && maximizedChart) toggleMaximizeChart(null)
 })
 window.addEventListener('resize', () => {
   document.querySelectorAll('canvas').forEach((cv) => cv._chart && drawChart(cv, cv._chart.opts))
